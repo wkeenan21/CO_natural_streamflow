@@ -1,5 +1,6 @@
 """
-Median water-year hydrographs of estimated natural flow (Q_NAT2) and USBR natural flow at the 10
+Median water-year hydrographs of observed flow, estimated natural flow (Q_NAT2) and USBR natural
+flow at the 10
 largest rivers with USBR data, one gage per river (the one with the highest mean USBR flow, so
 Lees Ferry for the Colorado, Green River UT for the Green), largest first, as a 5 x 2 grid.
 
@@ -7,8 +8,9 @@ Lees Ferry for the Colorado, Green River UT for the Green), largest first, as a 
     python scripts/v3/usbr_median_hydrographs.py --n 6 --out some/other.png
 
 Daily values for both datasets, no monthly resampling. USBR is published monthly and spread to
-daily, so its line is stepped by month. A water year is used only when both Q_NAT2_cfs and
-Q_NATUSBR_cfs exist on every day of it. Feb 29 is dropped so every year has 365 days. Each panel
+daily, so its line is stepped by month. Observed flow is Q_unfilled_cfs (no gap filling). A water
+year is used only when all three series exist on every day of it, so every line in a panel uses
+the same water years. Feb 29 is dropped so every year has 365 days. Each panel
 shows the median by day of water year, with the 25th-75th percentile range lightly shaded.
 
 Reads  shiny-app/ucol_natural/timeseries/<gage>.parquet and basin_info.csv (names)
@@ -29,15 +31,17 @@ TS_DIR = REPO / "shiny-app" / "ucol_natural" / "timeseries"
 OUT_DIR = REPO / "plots"
 
 SERIES = [  # column, label, color, line style (same colors as the app)
+    ("Q_unfilled_cfs", "Observed flow", "#1f77b4", "-"),
     ("Q_NAT2_cfs", "Estimated natural flow", "forestgreen", "-"),
     ("Q_NATUSBR_cfs", "USBR natural flow", "black", "--"),
 ]
+IQR_ALPHA = 0.18  # interquartile-range shading
 MONTHS = ["Oct", "Nov", "Dec", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep"]
 MONTH_START = np.cumsum([0, 31, 30, 31, 31, 28, 31, 30, 31, 30, 31, 31])  # day-of-WY index
 
 
 def load(gage):
-    """Daily Q_NAT2 and USBR for complete water years where both exist, with wy and day-of-WY."""
+    """Daily SERIES for complete water years where all exist, with wy and day-of-WY."""
     df = pd.read_parquet(TS_DIR / f"{gage}.parquet", columns=["date"] + [s[0] for s in SERIES])
     df = df.set_index(pd.to_datetime(df["date"])).drop(columns="date")
     df = df[~((df.index.month == 2) & (df.index.day == 29))]
@@ -73,7 +77,7 @@ def biggest_usbr_gages(n, names):
 def plot_panel(ax, df):
     for col, label, color, ls in SERIES:
         q = df.pivot(index="dowy", columns="wy", values=col).quantile([0.25, 0.5, 0.75], axis=1).T
-        ax.fill_between(q.index, q[0.25], q[0.75], color=color, alpha=0.12, lw=0)
+        ax.fill_between(q.index, q[0.25], q[0.75], color=color, alpha=IQR_ALPHA, lw=0)
         ax.plot(q.index, q[0.5], color=color, ls=ls, lw=1.6, label=label)
     ax.set_xlim(0, 364)
     ax.set_ylim(bottom=0)
@@ -110,10 +114,10 @@ def main():
         ax.set_ylabel("Streamflow (cfs)", fontsize=9)
 
     handles, labels = axes.flat[0].get_legend_handles_labels()
-    handles.append(plt.Rectangle((0, 0), 1, 1, color="gray", alpha=0.2))
+    handles.append(plt.Rectangle((0, 0), 1, 1, color="gray", alpha=IQR_ALPHA + 0.05))
     labels.append("Interquartile range")
-    fig.legend(handles, labels, loc="upper center", ncol=3, frameon=False, bbox_to_anchor=(0.5, 1.0))
-    fig.suptitle("Median water-year hydrographs: estimated vs. USBR natural flow", y=1.025, fontsize=12)
+    fig.legend(handles, labels, loc="upper center", ncol=4, frameon=False, bbox_to_anchor=(0.5, 1.0))
+    fig.suptitle("Median water-year hydrographs: observed, estimated natural and USBR natural flow", y=1.025, fontsize=12)
     fig.tight_layout(rect=(0, 0, 1, 0.975))
 
     args.out.parent.mkdir(parents=True, exist_ok=True)

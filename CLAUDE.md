@@ -109,6 +109,44 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
   (median ratio ~0.12). **naturalize.py uses the art-per `mean_dist_ft` as the per-basin Glover
   distance** (`C.DIST2STREAM_PATH`; basins with no mapped irrigation get the median), replacing
   the fixed 2,640 ft. `rd['glover_a_ft']` records it in nat_results.csv.
+- **MANUAL CHANGES TO INPUTS (2026-11-30). Hand edits, not produced by any script. Keep them
+  when inputs are re-copied from the N: drive, and make the same edits there.**
+  How intrabasin works: the master table gives the origin (`decLat/decLong`, CU -1) and the
+  delivery (`dest_decLat/dest_decLong`); `naturalize.load_diversion_sites` adds a `transbasin`
+  twin (+1) at the delivery. A basin containing both ends drops both. When `siteUse` changes,
+  the record column is renamed (`div_<shortID>_<siteUse>`), so `diversions_filtered_filled_cfs.parquet`
+  was renamed by hand to match; the next `update_inputs.py` run gives the same name.
+  1. **Dolores Tunnel** (shortID 147, `div_0147_intrabasin`): irrigation -> intrabasin (Dolores
+     export, ~110 cfs mean). The delivery point (37.252006, -108.817627) is on purpose in the San Juan
+     near Bluff basin and outside every smaller gaged basin. It isn't where the water is actually
+     used. Putting it all in McElmo Creek (where it physically goes) took McElmo's
+     natural flow to ~0 most of the year, and we only know the water stays in the San Juan. Raises
+     the Dolores below McPhee by ~50 cfs, lowers Bluff by ~100 cfs; cancels at Lees Ferry.
+  2. **Basin polygons:** in `spatial_data/all_UCOL_basins.parquet`, Colorado near Cisco (09180500),
+     at Potash (09185600) and at Hite (09328960) were missing the upper Dolores (each held only 43%
+     of Slick Rock, 09168730). Each was unioned with Slick Rock and sliver holes filled (Cisco 59,930
+     -> 62,045 km2; USGS 62,419). Their `basin_irrigation_percentages.csv` and dist2stream rows still
+     come from the old polygons.
+  3. **South Canal / Gunnison Tunnel** (shortID 605, `div_0605_intrabasin`): irrigation ->
+     intrabasin, an export from the Gunnison (inside Gunnison at Delta) delivered just across the
+     divide at 38.517203, -107.681251 (Uncompahgre at Delta basin, below Colona). There is
+     deliberately **no extra irrigation point** for the delivered water. Below Colona, the Uncompahgre
+     ditches (Montrose & Delta, Ironstone, Selig, East, Loutsenhizer...) already divert ~1,530
+     cfs in July against ~450 cfs arriving at Colona, so they already carry the tunnel water.
+     Another irrigation point would count its CU and return flow twice. That double count was already
+     happening at Grand Junction, where South Canal counted as irrigation on top of those ditches.
+  4. **Ridgway Reservoir added** to `all_UCOL_reservoirs.parquet` and `..._centroids.parquet`
+     (gnis_name 'Ridgway Reservoir', 4.086 km2). NHD HR has it as an unnamed perennial lake, so it was
+     missing; the polygon is from NHDWaterbody in `pipeline/data/nhd/raw/NHD_H_1402_HU4_GPKG.zip`.
+     Uncompahgre at Colona (09147500) and at Delta (09149500) are now below_reservoir. That ends the
+     standard method's winter clipping at Delta, where ~500 cfs of Glover-lagged return flow exceeded
+     observed winter flow.
+  5. **Loutsenhizer Arroyo (383926107593001) removed from the project**: its flow is mostly
+     irrigation return flow, but as an inflow gage it counted as natural flow (pushed Delta's frac_in
+     to 1.33). Dropped from gages (parquet + shp), basins, dist_matrix, irrigation percentages,
+     dist2stream CSVs, `attributes/all_UCOL_attributes.csv`, the streamflow cache and timeseries;
+     281 gages written. Steps 4-5 were made 2026-11-30 on a trial basis. The pre-change files are in
+     the session scratchpad (`before_ridgway/`), not in the repo, so use git to undo.
 - **Required inputs not in the repo yet:** `pipeline/inputs/diversions/` needs
   `ucrb_diversion_master_table.csv` and the `nmose_`, `utdwr_`, `cuwcd_` and
   `wyseo_historical_data/` folders, copied from

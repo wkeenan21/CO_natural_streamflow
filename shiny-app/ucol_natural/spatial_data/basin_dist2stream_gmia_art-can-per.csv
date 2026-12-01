@@ -279,7 +279,6 @@ gage,name,n_pixels,irrigated_km2,mean_dist_m,median_dist_m,p90_dist_m,mean_dist_
 09379500,"San Juan River Near Bluff, UT",680984,579.819,785.617,562.302,1806.057,2577.483
 09380000,"Colorado River At Lees Ferry, AZ",2427586,2016.273,490.778,328.734,1084.664,1610.165
 383103106594200,"Gunnison River At Cnty Rd 32 Below Gunnison, CO",730,0.609,177.825,164.02,301.56,583.416
-383926107593001,"Loutsenhizer Arroyo At Hwy 50 Near Olathe, CO",28396,23.694,246.632,213.028,477.98,809.16
 385106106571000,"Slate R Ab Baxter Gl @Hwy 135 Nr Crested Butte, CO",0,0.0,,,,
 391953108130201,"Roan Creek At De Beque, CO",6402,5.277,145.594,132.927,245.94,477.67
 394220106431500,"Eagle River Below Milk Creek Near Wolcott, CO",338,0.278,255.413,227.066,430.545,837.968

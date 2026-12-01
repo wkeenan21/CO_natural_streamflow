@@ -495,13 +495,6 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
                 'evap':'reservoir evaporation'
             }
 
-            if q_obs in df.columns:
-                fig.add_trace(go.Scatter(
-                    x=df['date'], y=df[q_obs], name='observed flow', mode='lines',
-                    line=dict(color='royalblue', width=1.5),
-                    hovertemplate='<b>observed flow</b><br>%{y:.1f} ' + unit + '<extra></extra>'
-                ))
-
             for cu_type in cu_types:
                 col_name = f'{cu_type}_{unit}'
                 if col_name in df.columns and df[col_name].sum() != 0:
@@ -553,6 +546,14 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
                         line=dict(color='black', width=2, dash='dash'),
                         hovertemplate='<b>USBR Natural Flow</b><br> %{y:.1f} ' + unit + '<extra></extra>'
                     ))
+
+            # observed flow last so it is drawn on top of the CU shading (e.g. transbasin imports)
+            if q_obs in df.columns:
+                fig.add_trace(go.Scatter(
+                    x=df['date'], y=df[q_obs], name='observed flow', mode='lines',
+                    line=dict(color='royalblue', width=1.5),
+                    hovertemplate='<b>observed flow</b><br>%{y:.1f} ' + unit + '<extra></extra>'
+                ))
 
             fig.update_layout(
                 title=dict(text=f'{name} (USGS-{gage})', font=dict(size=16), subtitle=subtitle), #, Period of record {valid_range[0]} to {valid_range[1]}
