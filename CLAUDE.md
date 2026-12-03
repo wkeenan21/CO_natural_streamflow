@@ -52,7 +52,10 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
   `pipeline/data/` (gitignored). After the first full run, only a recent window is
   re-downloaded and merged in (streamflow 120 d, diversions 730 d, evap 365 d). If a site
   fails, its cached copy is used. Flags: `--only`, `--full`, `--plots`,
-  `--refresh-evap-reservoirs`.
+  `--refresh-evap-reservoirs`. `storage` (added 2026-12-03): daily storage of the 24 trigger
+  reservoirs (NHD > 3 km2) from USBR Upper Colorado HydroData (public, no key), full record
+  each run; site ids in `spatial_data/trigger_reservoir_storage_sites.csv` (Wolford Mountain has
+  no USBR record; Williams Fork and Shadow Mountain start 2005) -> `pipeline/data/reservoir_storage_af.parquet`.
 - `diversions.py`: per-source fetchers plus the USGS filter (`divfilter`) and gap fill
   (`fill_missing_diversion_records`). It is tested against the original USGS functions and
   matches to rounding error.
@@ -64,7 +67,16 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
   "below" and "reservoir". frac_in must be fitted on >= 10 good water
   years where the whole inflow set and the outlet overlap (`MIN_INFLOW_YEARS`); otherwise the
   shortest-record gage is dropped and the set reselected (Archuleta keeps Vallecito Creek instead
-  of Los Pinos at La Boca). frac_in > 1 is allowed (riparian ET, channel losses, unaccounted CU);
+  of Los Pinos at La Boca). **frac_in = Σ inflow Q_NAT2 / Σ (outlet Q_NAT + ΔS)** over the overlap
+  days, one value per inflow set; ΔS = storage change of every trigger reservoir in the basin
+  (including those above the inflow gages; 0 outside a record). Outlet Q_NAT is measured below
+  all of them, so this de-regulates the outlet's own volume and keeps it independent of upstream
+  estimates (upstream errors still self-correct downstream). Added 2026-12-03 after the
+  `scripts/v3/storage_frac_in_*.py` diagnostics: long-term drawdown/fill biased frac_in (Lees
+  Ferry/Powell, Gunnison at Delta/Blue Mesa, Bluff/Navajo, Green River WY/Fontenelle). The
+  10-year rule and frac_in > 0.5 rule are unchanged (storage didn't lift Shadow Mountain 0.18
+  or Windy Gap 0.45; likely C-BT diversion accounting). `frac_in.csv` also has
+  `frac_in_no_storage` and the reservoirs used. frac_in > 1 is allowed (riparian ET, channel losses, unaccounted CU);
   per basin-year values go to `pipeline/data/frac_in.csv`. The year loop runs over water years. Reservoir basins with <= 10 years of
   record (the workflow.py rule) get Q_NAT2 = NaN (`short_record_res`), and downstream basins
   fall back to other inflows (e.g. Farmington uses Archuleta + Animas instead of Bolack Ranch).

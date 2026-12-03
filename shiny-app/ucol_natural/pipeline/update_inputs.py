@@ -7,7 +7,7 @@ window is re-requested and merged in, so provisional values that get revised
 are updated without re-downloading the whole record.
 
     python pipeline/update_inputs.py                  # everything
-    python pipeline/update_inputs.py --only streamflow evap
+    python pipeline/update_inputs.py --only streamflow evap storage
     python pipeline/update_inputs.py --full           # ignore caches, download full records
     python pipeline/update_inputs.py --plots          # also write diversion QA PDFs
 
@@ -15,6 +15,7 @@ Outputs
     pipeline/data/streamflow_cms.parquet              daily mean Q (cms), one column per gage
     pipeline/data/diversions/processed/diversions_filtered_filled_cfs.parquet
     pipeline/data/evap/<RES_NAME>.parquet             daily reservoir evaporation (DRI)
+    pipeline/data/reservoir_storage_af.parquet        daily storage of the trigger reservoirs (USBR)
 
 Static inputs (basins, gages, reservoirs, irrigation, distance matrix, USBR natural
 flows) are not downloaded here; they live in shiny-app/ucol_natural/spatial_data/.
@@ -195,16 +196,59 @@ def update_evap(lookback_days=EVAP_LOOKBACK, full=False):
 
 
 # --------------------------------------------------------------------------
+# Reservoir storage (USBR Upper Colorado HydroData, public, no key)
+# --------------------------------------------------------------------------
+HYDRODATA_URL = "https://www.usbr.gov/uc/water/hydrodata/reservoir_data"
+
+
+def update_storage():
+    """Daily end-of-day storage (af) of the trigger reservoirs, for naturalize.py's frac_in.
+
+    Each HydroData site's full record is small, so it is re-downloaded every run (no merge
+    window). A failed site keeps its cached CSV. Sites listed under one reservoir are combined
+    (first non-missing value)."""
+    sites = pd.read_csv(C.STORAGE_SITES_PATH, dtype=str).fillna("")
+    cols, n_fail = {}, 0
+    for _, r in sites.iterrows():
+        series = None
+        for sid in [s for s in r.usbr_site_ids.split(";") if s]:
+            path = C.STORAGE_RAW_DIR / f"storage_{sid}.csv"
+            try:
+                resp = requests.get(f"{HYDRODATA_URL}/{sid}/csv/17.csv", timeout=120)
+                resp.raise_for_status()
+                if not resp.text.startswith("datetime"):
+                    raise ValueError("unexpected response (not a HydroData CSV)")
+                path.write_text(resp.text)
+            except Exception as e:
+                n_fail += 1
+                print(f"  storage download failed for {r.gnis_name} (site {sid}): {e}"
+                      + ("; using cached copy" if path.exists() else ""))
+            if not path.exists():
+                continue
+            s = pd.read_csv(path, parse_dates=["datetime"]).set_index("datetime").iloc[:, 0]
+            s = s[~s.index.duplicated()]
+            series = s if series is None else series.combine_first(s)
+        if series is None:
+            print(f"  storage: no record for {r.gnis_name}")
+            continue
+        cols[r.gnis_name] = series
+    df = pd.DataFrame(cols).sort_index().asfreq("D")
+    df.index.name = "date"
+    df.to_parquet(C.STORAGE_PATH)
+    print(f"storage: {df.shape[1]} reservoirs written to {C.STORAGE_PATH} ({n_fail} site downloads failed)")
+
+
+# --------------------------------------------------------------------------
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--only", nargs="+", choices=["streamflow", "diversions", "evap"],
+    p.add_argument("--only", nargs="+", choices=["streamflow", "diversions", "evap", "storage"],
                    help="update only these datasets")
     p.add_argument("--full", action="store_true", help="ignore caches and download full records")
     p.add_argument("--plots", action="store_true", help="write diversion QA plots (slow)")
     p.add_argument("--refresh-evap-reservoirs", action="store_true",
                    help="re-query the DRI reservoir list before downloading evap")
     args = p.parse_args()
-    todo = args.only or ["streamflow", "diversions", "evap"]
+    todo = args.only or ["streamflow", "diversions", "evap", "storage"]
 
     C.ensure_dirs()
     failures = []
@@ -226,6 +270,11 @@ def main():
             update_evap(full=args.full)
         except Exception as e:
             failures.append(f"evap: {e}")
+    if "storage" in todo:
+        try:
+            update_storage()
+        except Exception as e:
+            failures.append(f"storage: {e}")
 
     if failures:
         print("\nFAILED:\n  " + "\n  ".join(failures))

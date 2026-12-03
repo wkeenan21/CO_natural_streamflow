@@ -37,6 +37,9 @@ DIVERSION_RAW_DIR = DIVERSION_WORK_DIR / "raw"           # per-source, per-site 
 DIVERSION_PROC_DIR = DIVERSION_WORK_DIR / "processed"    # combined / filtered / filled tables
 DIVERSIONS_PATH = DIVERSION_PROC_DIR / "diversions_filtered_filled_cfs.parquet"
 EVAP_DIR = DATA_DIR / "evap"
+STORAGE_RAW_DIR = DATA_DIR / "usbr_storage"                 # USBR HydroData downloads, per site
+STORAGE_PATH = DATA_DIR / "reservoir_storage_af.parquet"   # daily storage (af), one column per
+                                                            # trigger reservoir (NHD gnis_name)
 NATURALIZED_FULL_DIR = DATA_DIR / "naturalized_full"     # every diversion column, for checking
 NAT_RESULTS_PATH = DATA_DIR / "nat_results.csv"
 NHD_DIR = DATA_DIR / "nhd"                                # download_nhd.py (NHD HR flowlines)
@@ -57,6 +60,8 @@ IRRIGATION_PATH = SPATIAL_DIR / "basin_irrigation_percentages.csv"
 DIST2STREAM_PATH = SPATIAL_DIR / "basin_dist2stream_gmia_art-per.csv"   # irr_dist2stream.py
 DIST_MATRIX_PATH = SPATIAL_DIR / "dist_matrix.csv"
 USBR_NAT_FLOWS_PATH = SPATIAL_DIR / "usbr_nat_flows.csv"
+# trigger reservoirs (NHD > 3 km2, naturalize.py) -> USBR HydroData storage site ids
+STORAGE_SITES_PATH = SPATIAL_DIR / "trigger_reservoir_storage_sites.csv"
 
 # --------------------------------------------------------------------------
 # Settings
@@ -79,7 +84,7 @@ def end_date() -> pd.Timestamp:
 
 
 def ensure_dirs():
-    for d in [DATA_DIR, DIVERSION_RAW_DIR, DIVERSION_PROC_DIR, EVAP_DIR,
+    for d in [DATA_DIR, DIVERSION_RAW_DIR, DIVERSION_PROC_DIR, EVAP_DIR, STORAGE_RAW_DIR,
               NATURALIZED_FULL_DIR, TIMESERIES_DIR]:
         d.mkdir(parents=True, exist_ok=True)
 

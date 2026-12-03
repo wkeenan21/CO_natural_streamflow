@@ -12,7 +12,9 @@ For each basin, smallest to largest:
   Q_NAT2_cfs  = Q_NAT_cfs with irrigation diversions removed and Glover-lagged return
                 flows added back (floored at 0). Below major reservoirs, Q_NAT2_cfs is
                 rebuilt from Muskingum-routed naturalized inflow gages scaled by frac_in
-                (fitted on >= MIN_INFLOW_YEARS water years of overlap with the inflow set);
+                (fitted on >= MIN_INFLOW_YEARS water years of overlap with the inflow set;
+                frac_in = sum inflow Q_NAT2 / sum (outlet Q_NAT + storage change of the
+                trigger reservoirs in the basin), see reservoir_naturalize);
                 reservoir basins with <= 10 years of record get NaN.
   Q_NATUSBR_cfs  USBR monthly natural flow spread to daily, for comparison.
 
@@ -61,8 +63,9 @@ GLOVER_MAX_LAG_DAYS = 365 * 5
 
 # Below reservoirs, frac_in is fitted on the days when the whole inflow set and the outlet have
 # natural flow. That overlap must cover at least MIN_INFLOW_YEARS good water years (< 37 missing
-# days), or reservoir storage changes don't average out (e.g. Los Pinos at La Boca, 8 years,
-# pushed Archuleta's frac_in above 1). If it is shorter, the inflow gage with the shortest
+# days). Storage change of the trigger reservoirs is in frac_in since 2026-12-03, but the
+# 10 years are kept (shorter fits still move with year-to-year ungaged and loss shares; before
+# the storage term, Los Pinos at La Boca, 8 years, pushed Archuleta's frac_in above 1). If it is shorter, the inflow gage with the shortest
 # record is dropped and the set is reselected (Archuleta falls back to Vallecito Creek).
 # frac_in > 1 (gaged inflow exceeds the outlet's natural flow) is kept: riparian ET, channel
 # losses and unaccounted consumptive use can make natural flow decrease downstream.
@@ -70,6 +73,7 @@ MIN_INFLOW_YEARS = 10
 # A reservoir (> 3 km2) puts a basin on the below-reservoir path when at least this fraction of
 # its area is inside the basin.
 RES_INSIDE_FRAC = 0.99
+AF_PER_CFS_DAY = 1.98347
 
 # basins dropped from the analysis ("chipmunk outlet thing" etc.)
 EXCLUDED_BASINS = ['09014050', '09060799', '09019000']
@@ -252,6 +256,22 @@ def load_usbr_natural_flows():
     return brdf.set_index('date')
 
 
+def load_storage_change():
+    """Daily storage change (cfs) of the trigger reservoirs, one column per NHD gnis_name.
+
+    From update_inputs.py (USBR HydroData). Gaps inside a record are interpolated (the change
+    is spread evenly over the gap); outside the record it is NaN, and frac_in treats it as 0.
+    Without the file, frac_in has no storage term (as before 2026-12-03)."""
+    if not C.STORAGE_PATH.exists():
+        print(f"WARNING: {C.STORAGE_PATH} not found (run update_inputs.py --only storage); "
+              "frac_in is fitted without reservoir storage change")
+        return pd.DataFrame()
+    s = pd.read_parquet(C.STORAGE_PATH)
+    s.index = pd.to_datetime(s.index)
+    s = s.asfreq('D').interpolate(limit_area='inside')
+    return s.diff() / AF_PER_CFS_DAY
+
+
 def load_evap(res_name):
     path = C.EVAP_DIR / f"{res_name}.parquet"
     evap = pd.read_parquet(path)
@@ -306,6 +326,7 @@ def load_inputs():
     inp['dvrsFlow'] = pd.concat([dvrsFlow, pd.DataFrame(trans)], axis=1)
 
     inp['brdf'] = load_usbr_natural_flows()
+    inp['storage_dS'] = load_storage_change()
 
     inp['basins'] = basins[~basins.index.isin(EXCLUDED_BASINS)]
     return inp
@@ -449,7 +470,8 @@ def naturalize_gage(gage, inp, nat_store):
     days = df['Q_cfs'].notna().sum()  # need 10 years of data
     name = name_dict[gage].lower()
     if (len(basin_res) > 0 and days > 3650) or ('below' in name and 'reservoir' in name):
-        reservoir_naturalize(gage, df, rd, basin, area, inp, nat_store)
+        reservoir_naturalize(gage, df, rd, basin, area, inp, nat_store,
+                             basin_res['gnis_name'].dropna().unique().tolist())
     elif len(basin_res) > 0:
         # too short to estimate frac_in (reservoir storage changes don't average out), and its
         # Q_NAT2 would still carry reservoir regulation. Downstream basins use other inflows.
@@ -471,8 +493,14 @@ def naturalize_gage(gage, inp, nat_store):
     return df.asfreq('D'), rd
 
 
-def reservoir_naturalize(gage, df, rd, basin, area, inp, nat_store):
-    """Rebuild natural flow below reservoirs from naturalized inflow gages (in place on df)."""
+def reservoir_naturalize(gage, df, rd, basin, area, inp, nat_store, basin_res_names=()):
+    """Rebuild natural flow below reservoirs from naturalized inflow gages (in place on df).
+
+    frac_in = sum inflow Q_NAT2 / sum (outlet Q_NAT + dS) over the days the inflow set and the
+    outlet overlap. dS is the storage change of every trigger reservoir in the basin
+    (`basin_res_names`), including those above the inflow gages: outlet Q_NAT is measured below
+    all of them, so the denominator becomes the outlet's own de-regulated volume, independent
+    of the upstream estimates (errors upstream still self-correct at each outlet)."""
     basins, dm = inp['basins'], inp['dm']
     print(f'  {gage}: processing inflows')
     rd['below_res'] = True
@@ -512,6 +540,12 @@ def reservoir_naturalize(gage, df, rd, basin, area, inp, nat_store):
     contained_gages = [g for g in contained_gages if g not in short.index]
     contained = contained[contained.index.isin(contained_gages)]
     frac_rows = rd['_frac_in'] = []  # -> frac_in.csv
+    # storage change of the trigger reservoirs in this basin (cfs; NaN outside a record -> 0)
+    sdS = inp.get('storage_dS', pd.DataFrame())
+    storage_res = [n for n in basin_res_names if n in sdS.columns]
+    no_storage_res = [n for n in basin_res_names if n not in sdS.columns]
+    storage_dS = sdS[storage_res] if storage_res else pd.DataFrame(index=df.index)
+    rd['storage_reservoirs'] = ';'.join(storage_res)
 
     def select(candidates):
         """Largest non-overlapping sub-basins first; returns (gages, union geometry)."""
@@ -583,11 +617,15 @@ def reservoir_naturalize(gage, df, rd, basin, area, inp, nat_store):
         # total natural inflow vs outflow -> share not accounted for by ungaged inlets
         overlap = flow_subset[inflow_gages + [gage]].dropna()
         gaged_total = overlap[inflow_gages].sum(axis=1).sum()
-        frac_in = gaged_total / overlap[gage].sum()
+        dS_total = storage_dS.reindex(overlap.index).fillna(0).sum(axis=1).sum()
+        frac_in = gaged_total / (overlap[gage].sum() + dS_total)
         rd[f'{year}_frac_inflow'] = frac_in
         rd[f'{year}_frac_gaged_inflow_area'] = frac_covered
         frac_rows.append({'gage': gage, 'name': rd['name'], 'water_year': year,
                           'inflow_gages': ';'.join(inflow_gages), 'frac_in': frac_in,
+                          'frac_in_no_storage': gaged_total / overlap[gage].sum(),
+                          'storage_reservoirs': ';'.join(storage_res),
+                          'storage_missing_reservoirs': ';'.join(no_storage_res),
                           'frac_covered': frac_covered,
                           'overlap_start': overlap.index.min(), 'overlap_end': overlap.index.max(),
                           'overlap_water_years': n_good_years(inflow_gages + [gage])})
