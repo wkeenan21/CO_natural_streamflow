@@ -57,7 +57,7 @@ lfs = 11
 tfs = 14
 xdim = 12  # Slightly widened for a 2x2 grid
 ydim = 12  # Height expanded for 2 rows
-year = 2012
+year = 2000
 
 # Load shared spatial data once
 gages = gpd.read_parquet(rf"{cwd}\shiny-app\ucol_natural\spatial_data\all_UCOL_gages.parquet").to_crs(epsg=4326)
@@ -74,6 +74,16 @@ CU_COLORS = {
 
 name_dict = basins['name'].to_dict()
 
+# The San Juan example reads the pipeline's own outputs, not the old N: drive timeseries
+pipeDataDir = os.path.join(appcwd, 'pipeline', 'data')
+natFullDir = os.path.join(pipeDataDir, 'naturalized_full')  # per-gage output with every intermediate column
+
+
+def read_nat(gage):
+    d = pd.read_parquet(os.path.join(natFullDir, f'{gage}.parquet'))
+    return d.set_index(pd.to_datetime(d['date'])).drop(columns='date')
+
+
 # =============================================================
 # DATA PREPARATION: DIVERSION (Panels A & B)
 # =============================================================
@@ -81,7 +91,7 @@ gage_div = '09346400'
 start_div = f'{year - 1}-10-01'
 end_div = f'{year}-10-01'
 
-df_div = pd.read_csv(os.path.join(wdvrsDir, f"{gage_div}.csv"), index_col='date', parse_dates=['date'])
+df_div = read_nat(gage_div)
 df_div = df_div.loc[start_div:end_div]
 name_div = name_dict.get(gage_div, gage_div)
 
@@ -102,7 +112,7 @@ end_res = f'{year}-09-30'
 outflowgage = '09355500'
 name_res = name_dict.get(outflowgage, outflowgage)
 
-rdf = pd.read_csv(r"C:\Users\C830645719\Documents\github-repos\CO_natural_streamflow\data\nat_results.csv")
+rdf = pd.read_csv(os.path.join(pipeDataDir, 'nat_results.csv'))
 rdf['gage'] = rdf['gage'].apply(fix_gage_id)
 rdf = rdf[rdf['gage'] == outflowgage].copy()
 
@@ -131,7 +141,7 @@ outflow_gage_3857 = outflow_gage_pt.to_crs(crs_3857)
 inflow_gages_3857 = inflow_gages_pts.to_crs(crs_3857)
 largest_res_3857 = largest_res.to_crs(crs_3857)
 
-df_out = pd.read_csv(os.path.join(wdvrsDir, f"{outflowgage}.csv"), index_col='date', parse_dates=['date'])
+df_out = read_nat(outflowgage)
 df_out = df_out.loc[start_res:end_res]
 
 greens = cm.get_cmap('Greens')(np.linspace(0.4, 0.85, len(igages)))
@@ -141,9 +151,9 @@ inflow_dfs = {}
 inflow_sum = pd.Series(0.0, index=df_out.index)
 
 for g_id in igages:
-    inflow_file = os.path.join(wdvrsDir, f"{g_id}.csv")
+    inflow_file = os.path.join(natFullDir, f"{g_id}.parquet")
     if os.path.exists(inflow_file):
-        df_in = pd.read_csv(inflow_file, index_col='date', parse_dates=['date']).loc[start_res:end_res]
+        df_in = read_nat(g_id).loc[start_res:end_res]
         inflow_dfs[g_id] = df_in
         inflow_sum = inflow_sum.add(df_in['Q_NAT2_cfs'], fill_value=0)
 
@@ -154,9 +164,6 @@ ungaged_inflow = df_out['Q_NAT2_cfs'] - inflow_sum
 # COMBINED 4-PANEL PLOTTING (2x2 Grid)
 # =============================================================
 fig, ((ax1, ax2), (ax3, ax4)) = plt.subplots(2, 2, figsize=(xdim, ydim), layout="constrained")
-
-# Single main title for the entire combined figure
-fig.suptitle(f'Upper San Juan Example Naturalization', fontsize=tfs + 2, fontweight='bold')
 
 # -------------------------------------------------------------
 # Panel A: Diversion Watershed Map

@@ -117,7 +117,6 @@ def main():
     handles.append(plt.Rectangle((0, 0), 1, 1, color="gray", alpha=IQR_ALPHA + 0.05))
     labels.append("Interquartile range")
     fig.legend(handles, labels, loc="upper center", ncol=4, frameon=False, bbox_to_anchor=(0.5, 1.0))
-    fig.suptitle("Median water-year hydrographs: observed, estimated natural and USBR natural flow", y=1.025, fontsize=12)
     fig.tight_layout(rect=(0, 0, 1, 0.975))
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
