@@ -147,6 +147,19 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
      dist2stream CSVs, `attributes/all_UCOL_attributes.csv`, the streamflow cache and timeseries;
      281 gages written. Steps 4-5 were made 2026-11-30 on a trial basis. The pre-change files are in
      the session scratchpad (`before_ridgway/`), not in the repo, so use git to undo.
+  6. **Great Cut Dike** (shortID 223, CDSS 7104676, `div_0223_intrabasin`), 2026-12-03: irrigation ->
+     intrabasin. It takes Dolores Project water from McPhee to the Dove Creek and Towaoc-Highline
+     canals, mostly on the San Juan side. As irrigation, only its CU was added back in the Dolores,
+     so the Dolores below McPhee was too low in dry years (USBR's McPhee balance: inflow - release
+     - dS - evap = Dolores Tunnel + Great Cut Dike from WY2011 on). Delivery point at Pleasant View, CO
+     (37.5878, -108.7726), inside San Juan near Bluff and no smaller gaged basin. **New irrigation
+     point shortID 1359** (`div_1359_irrigation`, same WDID, 37.5878, -108.77) next to it applies the
+     delivered water, unlike South Canal (step 3): no other diversion there carries it. So Bluff gets
+     import minus CU, and Lees Ferry gets only the CU (export and import cancel). `div_1359_irrigation`
+     was added to `diversions_filtered_filled_cfs.parquet` as a copy of the 223 record. The next
+     `update_inputs.py` run downloads it under its own siteName. From WY1986 to WY2010 the two canals fall 40-120 cfs short of USBR's
+     McPhee balance (Great Cut Dike jumps ~110 -> ~190 cfs in 2011); not resolved. Pre-change
+     files are in the session scratchpad (`before_great_cut/`).
 - **Required inputs not in the repo yet:** `pipeline/inputs/diversions/` needs
   `ucrb_diversion_master_table.csv` and the `nmose_`, `utdwr_`, `cuwcd_` and
   `wyseo_historical_data/` folders, copied from
@@ -178,6 +191,10 @@ validation, added the 5% share rule, validation CSVs and `plot_inflow_validation
    cloud storage, **not committed to git** (the repo history is already ~3 GB).
 6. Deployment plan: archive a frozen dataset plus code on Zenodo/HydroShare (DOI) for the
    paper; host the app on Posit Connect Cloud.
+7. **To do (paper):** write up the manual input changes (steps 1-6 under "MANUAL CHANGES TO
+   INPUTS") in the supporting information: the Dolores Tunnel, South Canal and Great Cut Dike
+   reclassified as exports with their delivery points, the extra Great Cut Dike irrigation point,
+   the basin polygon fixes, Ridgway Reservoir and the Loutsenhizer Arroyo removal, each with why.
 
 **Known issues, kept as-is because changing them changes results (ask before changing):**
 - Muskingum routing calculates velocity from mean flow in cfs, while the formula
