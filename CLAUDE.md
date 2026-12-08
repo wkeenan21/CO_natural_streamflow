@@ -92,8 +92,16 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
   `inflow_validation_by_year.csv`. Whole-record PBIAS is ~0 by construction (in-sample ratio).
   In-sample is intended (decided 2026-11-13): the method only reconstructs years that have
   data, never predicts unseen years, and one year barely moves frac_in.
+- Sensitivity runs (`naturalize.py`) (2026-12-08): `--flood-eff`, `--sprinkler-eff`, `--timescale-mult` (Glover
+  a^2*S/T, applied as T/mult) and `--out-dir` (all outputs go there instead of production). Four
+  corner runs (timescale 0.1x/10x x flood/sprinkler 0.2/0.6 and 0.6/0.9) are in
+  `pipeline/data/sensitivity/ts-<low|high>_ie-<low|high>/`. `plot_sensitivity.py` plots each run's %
+  change from production in mean annual volume, mean annual peak and mean annual minimum daily
+  Q_NAT2 at the 10 gages of `usbr_median_hydrographs.py` -> `plots/sensitivity_metrics.pdf`
+  (values in `pipeline/data/plots/sensitivity_metrics.csv`). "Efficiency" = consumed fraction
+  (CU factor), so higher efficiency -> more depletion added back -> higher natural flow.
 - `plot_inflow_validation.py`: "Ungaged Inflows Leave-One-Out Validation" figure
-  (`pipeline/data/plots/inflow_validation_by_year.png`): median yearly NSE (top left) and percent
+  (`plots/inflow_validation_by_year.pdf` at the repo root; figure PDFs go to `C.FIGURES_DIR`): median yearly NSE (top left) and percent
   bias (bottom left) per water year with the IQR shaded, and a map (right; bigmap.jpg layers, Esri
   terrain + USGS hydro tiles via contextily, skipped offline) of held-out inflow gages colored by
   median yearly NSE. Numbers in `inflow_validation_by_year_stats.csv`
@@ -209,8 +217,16 @@ validation, added the 5% share rule, validation CSVs and `plot_inflow_validation
    the basin polygon fixes, Ridgway Reservoir and the Loutsenhizer Arroyo removal, each with why.
 
 **Known issues, kept as-is because changing them changes results (ask before changing):**
-- Muskingum routing calculates velocity from mean flow in cfs, while the formula
-  (`v = a*Q^b`) expects cms.
+- (Fixed 2026-12-08) Muskingum routing calculated velocity from mean flow in cfs; it now uses
+  cms as `v = a*Q^b` expects (travel times ~4.2x longer than before; volumes and frac_in
+  essentially unchanged).
+- (Fixed 2026-12-08) The old DEM-derived `dist_matrix.csv` (`scripts/v2/flow_routing.py`)
+  routed the upper Dolores out of McPhee into McElmo Creek (filled DEM spills there): 966 km
+  Dolores at Dolores -> Slick Rock. `spatial_data/dist_matrix.csv` is now built by
+  `pipeline/nhd_dist_matrix.py --install` (NHD HR flowlines, downstream-directed, short
+  dam-outlet pipelines as gap-closing bridges; NaN for pairs not on one flow path). Chinle Creek
+  at Chinle (09379025) -> near Mexican Water has no NHD flow path and uses the 89.7 km straight
+  line (`STRAIGHT_LINE_REACHES`). The DEM matrix is in git history.
 - As in the USGS script, NMOSE sites are read from raw downloads, so their historical records
   are not merged in.
 - Exposed API keys: a USGS key is in `scripts/v2/flow_routing.py` and

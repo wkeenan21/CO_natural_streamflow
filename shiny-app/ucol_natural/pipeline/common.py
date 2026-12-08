@@ -46,6 +46,7 @@ NHD_DIR = DATA_DIR / "nhd"                                # download_nhd.py (NHD
 INFLOW_VALIDATION_PATH = DATA_DIR / "inflow_validation.csv"            # see naturalize.py
 INFLOW_VALIDATION_YEARLY_PATH = DATA_DIR / "inflow_validation_by_year.csv"
 FRAC_IN_PATH = DATA_DIR / "frac_in.csv"                                  # naturalize.py
+FIGURES_DIR = APP_DIR.parent.parent / "plots"     # paper figures (PDF), repo-level plots/
 VALIDATION_PLOT_DIR = DATA_DIR / "plots"                                  # plot_inflow_validation.py
 
 # Static inputs in spatial_data/

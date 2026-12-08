@@ -16,7 +16,7 @@ is applied here too, so tightening the bounds needs no naturalize.py rerun (loos
 minimum below the value naturalize.py ran with has no effect: those years were never predicted).
 
 Outputs (pipeline/data/plots/)
-  inflow_validation_by_year.png       left: median NSE (top) and percent bias (bottom) per water
+  inflow_validation_by_year.pdf       (repo plots/) left: median NSE (top) and percent bias (bottom) per water
                                       year, interquartile range shaded; right: map of held-out
                                       inflow gages colored by median yearly NSE (basemap tiles
                                       need contextily and internet; skipped otherwise)
@@ -173,7 +173,7 @@ def main():
     p.add_argument("--hydrographs", action="store_true",
                    help="also write a PDF of daily observed vs predicted for every inflow gage")
     p.add_argument("--out", type=Path,
-                   help="by-year figure path, .png or .pdf (default <VALIDATION_PLOT_DIR>/inflow_validation_by_year.png)")
+                   help="by-year figure path, .png or .pdf (default <repo>/plots/inflow_validation_by_year.pdf)")
     args = p.parse_args()
 
     y = load()
@@ -186,7 +186,8 @@ def main():
     d.mkdir(parents=True, exist_ok=True)
     stats.to_csv(d / "inflow_validation_by_year_stats.csv")
     gstats.to_csv(d / "inflow_validation_by_gage_stats.csv", index=False)
-    plot_by_year(stats, gstats, args.out or d / "inflow_validation_by_year.png")
+    C.FIGURES_DIR.mkdir(parents=True, exist_ok=True)
+    plot_by_year(stats, gstats, args.out or C.FIGURES_DIR / "inflow_validation_by_year.pdf")
     if args.hydrographs:
         plot_hydrographs(y, d / "inflow_validation_hydrographs.pdf")
 

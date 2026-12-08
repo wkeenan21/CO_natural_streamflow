@@ -27,7 +27,7 @@ like the others (their irrigation_cfs is still their whole-drainage diversion).
     python scripts/v3/irrigation_efficiency_check.py
 
 Reads  shiny-app/ucol_natural/pipeline/data/frac_in.csv, timeseries/<gage>.parquet, basin_info.csv
-Writes plots/frac_in_plausibility.png, plots/frac_in_plausibility.csv
+Writes plots/frac_in_plausibility.pdf, plots/frac_in_plausibility.csv
 """
 from pathlib import Path
 
@@ -165,8 +165,8 @@ def main():
     cols = ["gage", "name", "n_years", "frac_covered", "frac_in", "ungaged_irr_share",
             "efficiency", "implied_efficiency", "status"]
     print(t[t["status"] != "in band"][cols].round(3).to_string(index=False))
-    plot(t, OUT_DIR / "frac_in_plausibility.png")
-    print(f"wrote {OUT_DIR / 'frac_in_plausibility.png'}")
+    plot(t, OUT_DIR / "frac_in_plausibility.pdf")
+    print(f"wrote {OUT_DIR / 'frac_in_plausibility.pdf'}")
 
 
 if __name__ == "__main__":

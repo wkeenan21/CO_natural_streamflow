@@ -32,6 +32,7 @@ Outputs
   spatial_data/ucrb_diversion_master_table.parquet        diversion points for the app map
 """
 import argparse
+import json
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -175,7 +176,9 @@ def route_streamflow_muskingum_cfs(s_cfs, upstream_gage, downstream_gage, dm, a=
         if n > 0:
             outflow[0] = max(inflow[0], 0.0)
 
-        q_mean = s_cfs.mean()  # mean velocity (note: workflow.py uses the cfs mean here)
+        # v = a*Q**b expects Q in cms. workflow.py used the cfs mean (v ~4.2x too fast);
+        # fixed 2026-12-08.
+        q_mean = s_cfs.mean() * CFS_TO_CMS
         v = a * (q_mean ** b)
         K = distance_m / v
         for i in range(1, n):
@@ -770,12 +773,36 @@ def basin_info_row(rd, area_km2):
 
 
 def main():
+    global FLOOD_EFF, SPRINK_EFF, GLOVER_T
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--gages", nargs="+", help="only write these gages (all basins are still "
                    "processed up to the largest requested, so reservoir inflows are available)")
+    # sensitivity runs (defaults = the production values above)
+    p.add_argument("--flood-eff", type=float, default=FLOOD_EFF, help="flood irrigation efficiency")
+    p.add_argument("--sprinkler-eff", type=float, default=SPRINK_EFF,
+                   help="sprinkler irrigation efficiency")
+    p.add_argument("--timescale-mult", type=float, default=1.0,
+                   help="multiply the Glover timescale a^2*S/T (applied as T / mult)")
+    p.add_argument("--out-dir", help="write every output here instead of the production locations "
+                   "(timeseries/, naturalized_full/, nat_results.csv, basin_info.csv, validation, frac_in)")
     args = p.parse_args()
 
+    FLOOD_EFF, SPRINK_EFF = args.flood_eff, args.sprinkler_eff
+    GLOVER_T = GLOVER_T / args.timescale_mult
     C.ensure_dirs()
+    if args.out_dir:
+        out = Path(args.out_dir).resolve()
+        C.TIMESERIES_DIR, C.NATURALIZED_FULL_DIR = out / "timeseries", out / "naturalized_full"
+        C.BASIN_INFO_PATH = C.TIMESERIES_DIR / "basin_info.csv"
+        C.NAT_RESULTS_PATH, C.FRAC_IN_PATH = out / "nat_results.csv", out / "frac_in.csv"
+        C.INFLOW_VALIDATION_PATH = out / "inflow_validation.csv"
+        C.INFLOW_VALIDATION_YEARLY_PATH = out / "inflow_validation_by_year.csv"
+        for d in (C.TIMESERIES_DIR, C.NATURALIZED_FULL_DIR):
+            d.mkdir(parents=True, exist_ok=True)
+        params = {'flood_eff': FLOOD_EFF, 'sprinkler_eff': SPRINK_EFF, 'drip_eff': DRIP_EFF,
+                  'timescale_mult': args.timescale_mult, 'glover_T': GLOVER_T, 'glover_S': GLOVER_S}
+        (out / "run_params.json").write_text(json.dumps(params, indent=2))
+        print(f"sensitivity run -> {out}: {params}")
     inp = load_inputs()
     basins = inp['basins'].sort_values(by='area_km2')
     order = list(basins.index)
