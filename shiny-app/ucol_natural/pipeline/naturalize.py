@@ -7,15 +7,23 @@ Run pipeline/update_inputs.py first.
     python pipeline/naturalize.py
     python pipeline/naturalize.py --gages 09010500 09019500   # only these (plus nothing else)
 
-For each basin, smallest to largest:
+For each basin, smallest to largest. Trigger reservoirs = storage_reservoirs.csv points (storage
+record from USBR HydroData, CDSS or Utah DWRi, > 1,000 af) inside the basin.
+  Water balance (every basin):
   Q_NAT_cfs   = Q_cfs - evap_cfs - Q_CU_cfs   (add back consumptive use and reservoir evap)
-  Q_NAT2_cfs  = Q_NAT_cfs with irrigation diversions removed and Glover-lagged return
-                flows added back (floored at 0). Below major reservoirs, Q_NAT2_cfs is
-                rebuilt from Muskingum-routed naturalized inflow gages scaled by frac_in
-                (fitted on >= MIN_INFLOW_YEARS water years of overlap with the inflow set;
-                frac_in = sum inflow Q_NAT2 / sum (outlet Q_NAT + storage change of the
-                trigger reservoirs in the basin), see reservoir_naturalize);
-                reservoir basins with <= 10 years of record get NaN.
+  Q_NAT2_cfs  = Q_NAT_cfs with irrigation diversions removed and Glover-lagged return flows added
+                back, plus storage_change_cfs (sum of the trigger reservoirs' smoothed storage
+                change, 0 where a record is missing), floored at 0. evap_cfs (DRI) is used only in
+                basins with a trigger reservoir: each water year's total, spread over the days in
+                proportion to the day's share of that year's natural flow.
+  Routing (reservoir basins: trigger capacity >= STORAGE_MISSING_MAX_PCT of mean annual natural
+  flow, or 'below' + 'reservoir' in the name), per water year when an inflow set exists:
+                Q_NAT2_cfs = Muskingum-routed naturalized inflow gages / frac_in, with
+                frac_in = sum inflow Q_NAT2 / sum outlet water-balance Q_NAT2 over >= MIN_INFLOW_YEARS
+                water years of overlap, used when frac_in > FRAC_IN_MIN (see reservoir_naturalize).
+                Other years use the water balance, or NaN when the trigger reservoirs without
+                storage that year hold >= STORAGE_MISSING_MAX_PCT of mean annual natural flow.
+  nat_method   per day: routing / water_balance / none (full outputs only).
   Q_NATUSBR_cfs  USBR monthly natural flow spread to daily, for comparison.
 
 Outputs
@@ -64,17 +72,24 @@ GLOVER_MAX_LAG_DAYS = 365 * 5
 
 # Below reservoirs, frac_in is fitted on the days when the whole inflow set and the outlet have
 # natural flow. That overlap must cover at least MIN_INFLOW_YEARS good water years (< 37 missing
-# days). Storage change of the trigger reservoirs is in frac_in since 2026-12-03, but the
-# 10 years are kept (shorter fits still move with year-to-year ungaged and loss shares; before
-# the storage term, Los Pinos at La Boca, 8 years, pushed Archuleta's frac_in above 1). If it is shorter, the inflow gage with the shortest
-# record is dropped and the set is reselected (Archuleta falls back to Vallecito Creek).
+# days). Was 10 until 2026-12-11; with storage change in the outlet water balance (78 trigger
+# reservoirs) 3 years give a stable mass balance. If it is shorter, the inflow gage with the
+# shortest record is dropped and the set is reselected.
 # frac_in > 1 (gaged inflow exceeds the outlet's natural flow) is kept: riparian ET, channel
-# losses and unaccounted consumptive use can make natural flow decrease downstream.
-MIN_INFLOW_YEARS = 10
-# A reservoir (> 3 km2) puts a basin on the below-reservoir path when at least this fraction of
-# its area is inside the basin.
-RES_INSIDE_FRAC = 0.99
+# losses and unaccounted consumptive use can make natural flow decrease downstream. Routing is
+# used only when frac_in > FRAC_IN_MIN (0.5 until 2026-12-11); otherwise the water balance.
+MIN_INFLOW_YEARS = 3
+FRAC_IN_MIN = 0.75
+# Reservoir basin (tries routing) = trigger capacity >= this % of mean annual natural flow. In a
+# water year without routing, the basin is NaN when the trigger reservoirs lacking storage that
+# year hold >= this % (not enough data to trust the water balance).
+STORAGE_MISSING_MAX_PCT = 10.0
+# a reservoir has storage in a water year when >= this share of its days have a storage change
+STORAGE_YEAR_MIN_FRAC = 0.8
+# before these reservoirs existed or first filled, storage change is 0 (not missing)
+FIRST_FILL = ('Mcphee Reservoir', 'Ridgway Reservoir', 'Lake Nighthorse')
 AF_PER_CFS_DAY = 1.98347
+AF_PER_CFS_YEAR = 724.0
 
 # basins dropped from the analysis ("chipmunk outlet thing" etc.)
 EXCLUDED_BASINS = ['09014050', '09060799', '09019000']
@@ -108,8 +123,9 @@ def recompute_irrigation(df, cu_old, cu_new, a_ft):
     """Redo the standard method's irrigation step with a new CU factor and Glover distance.
 
     Used by the app (user-adjusted parameters) on a timeseries/<gage>.parquet table. Needs only
-    the app columns: irrigation_cfs (= -cu_old * diversion), Q_NAT_cfs, Q_CU_cfs. Same algebra as
-    naturalize_gage: Q_NAT2 = (Q_NAT - irrigation CU) + diversion - Glover-lagged return flow,
+    the app columns: irrigation_cfs (= -cu_old * diversion), Q_NAT_cfs, Q_CU_cfs and, where the
+    basin has trigger reservoirs, storage_change_cfs. Same algebra as naturalize_gage:
+    Q_NAT2 = (Q_NAT - irrigation CU) + diversion - Glover-lagged return flow + storage change,
     floored at 0. Returns a copy with irrigation_cfs, Q_CU_cfs, Q_NAT_cfs, Q_NAT2_cfs replaced.
     Only valid for standard-method basins (not below reservoirs).
     """
@@ -128,7 +144,8 @@ def recompute_irrigation(df, cu_old, cu_new, a_ft):
     df['irrigation_cfs'] = irr_new
     df['Q_CU_cfs'] = df['Q_CU_cfs'] - irr_old + irr_new
     df['Q_NAT_cfs'] = q_noag - irr_new
-    df['Q_NAT2_cfs'] = (q_noag + diversion - lagged).clip(lower=0)
+    dS = df['storage_change_cfs'] if 'storage_change_cfs' in df.columns else 0
+    df['Q_NAT2_cfs'] = (q_noag + diversion - lagged + dS).clip(lower=0)
     return df
 
 
@@ -259,20 +276,37 @@ def load_usbr_natural_flows():
     return brdf.set_index('date')
 
 
-def load_storage_change():
-    """Daily storage change (cfs) of the trigger reservoirs, one column per NHD gnis_name.
+def load_storage():
+    """Trigger reservoirs and their storage change.
 
-    From update_inputs.py (USBR HydroData). Gaps inside a record are interpolated (the change
-    is spread evenly over the gap); outside the record it is NaN, and frac_in treats it as 0.
-    Without the file, frac_in has no storage term (as before 2026-12-03)."""
+    Returns (sites, dS, has): sites = storage_reservoirs.csv as points (EPSG:5070); dS = daily
+    smoothed storage change (cfs, + = filling) per site name (storage.storage_change_cfs: QC,
+    gap fill, 30-day centered mean; NaN outside the record); has = water year x site, True when
+    the site has storage change on >= STORAGE_YEAR_MIN_FRAC of the days, or the year is before a
+    FIRST_FILL reservoir's record."""
+    import geopandas as gpd
+    import storage as ST   # imported here: the app imports this module without requests
+    sites = pd.read_csv(C.STORAGE_SITES_PATH)
+    sites = gpd.GeoDataFrame(sites, geometry=gpd.points_from_xy(sites.lon, sites.lat),
+                             crs=4326).to_crs(C.PROJ_CRS)
     if not C.STORAGE_PATH.exists():
-        print(f"WARNING: {C.STORAGE_PATH} not found (run update_inputs.py --only storage); "
-              "frac_in is fitted without reservoir storage change")
-        return pd.DataFrame()
-    s = pd.read_parquet(C.STORAGE_PATH)
-    s.index = pd.to_datetime(s.index)
-    s = s.asfreq('D').interpolate(limit_area='inside')
-    return s.diff() / AF_PER_CFS_DAY
+        raise FileNotFoundError(f"{C.STORAGE_PATH} not found; run update_inputs.py --only storage")
+    raw = pd.read_parquet(C.STORAGE_PATH)
+    raw.index = pd.to_datetime(raw.index)
+    missing = sorted(set(sites['name']) - set(raw.columns))
+    if missing:
+        print(f"WARNING: no storage record for {missing}; their storage change is missing")
+    dS = pd.DataFrame({r['name']: (ST.storage_change_cfs(raw[r['name']], r['capacity_af'])
+                                   if r['name'] in raw.columns else pd.Series(dtype=float))
+                       for _, r in sites.iterrows()})
+    dS = dS.reindex(pd.date_range(C.START_DATE, C.end_date()))
+    wyi = dS.index.year + (dS.index.month >= 10)
+    has = dS.notna().groupby(wyi).mean() >= STORAGE_YEAR_MIN_FRAC
+    for n in FIRST_FILL:
+        first = dS[n].first_valid_index() if n in dS.columns else None
+        if first is not None:
+            has.loc[has.index < first.year + (first.month >= 10), n] = True
+    return sites, dS, has
 
 
 def load_evap(res_name):
@@ -290,9 +324,6 @@ def load_inputs():
             raise FileNotFoundError(f"{p} not found; run pipeline/update_inputs.py first")
 
     inp = {}
-    reservoir_gdf = gpd.read_parquet(C.RESERVOIRS_PATH).to_crs(epsg=C.PROJ_CRS)
-    inp['reservoirs'] = reservoir_gdf[reservoir_gdf.areasqkm > 3].copy()
-    inp['reservoirs']['geometry'] = inp['reservoirs'].geometry.make_valid()
 
     basins = gpd.read_parquet(C.BASINS_PATH)
     basins.geometry = basins.geometry.to_crs(C.PROJ_CRS)
@@ -329,7 +360,7 @@ def load_inputs():
     inp['dvrsFlow'] = pd.concat([dvrsFlow, pd.DataFrame(trans)], axis=1)
 
     inp['brdf'] = load_usbr_natural_flows()
-    inp['storage_dS'] = load_storage_change()
+    inp['storage_sites'], inp['storage_dS'], inp['storage_has'] = load_storage()
 
     inp['basins'] = basins[~basins.index.isin(EXCLUDED_BASINS)]
     return inp
@@ -427,19 +458,41 @@ def naturalize_gage(gage, inp, nat_store):
                 rf_series = df['irrigation_rf_cfs'].fillna(0).values
                 df['lagged_rf_cfs'] = apply_glover_warmup(rf_series, kernel, warmup_years=3, cycle_days=365)
 
-    # ---- reservoir evaporation ----
-    if len(target_evaps) > 0:
+    # ---- trigger reservoirs: storage change and evaporation ----
+    bgeom = basins.loc[gage, 'geometry']
+    sites = inp['storage_sites']
+    res_names = sites[sites.within(bgeom)]['name'].tolist()
+    capacity = sites.set_index('name')['capacity_af']
+    rd['trigger_reservoirs'] = ';'.join(res_names)
+    if res_names:
+        df['storage_change_cfs'] = inp['storage_dS'][res_names].reindex(df.index).fillna(0).sum(axis=1)
+
+    # natural flow before reservoir evaporation (weights for spreading it)
+    q = df['Q_cfs'] - (df['Q_CU_cfs'] if 'Q_CU_cfs' in df.columns else 0)
+    if 'irrigation_cfs' in df.columns:
+        q = q + df['irrigation_cfs'] - df['irrigation_diversion_cfs'] + df['lagged_rf_cfs']
+    if res_names:
+        q = q + df['storage_change_cfs']
+
+    # DRI evaporation only where the basin has a trigger reservoir; each water year's total is
+    # spread over its days in proportion to the day's share of the year's natural flow
+    if res_names and len(target_evaps) > 0:
         dfs = []
-        for res in target_evaps:
+        for r in target_evaps:
             try:
-                dfs.append(load_evap(res))
+                dfs.append(load_evap(r))
             except FileNotFoundError:
-                print(f"  {gage}: no evap file for {res}")
+                print(f"  {gage}: no evap file for {r}")
         if dfs:
-            evap_df = pd.concat(dfs, axis=1)
-            evap_df = evap_df * (-35.3146667 / 86400)        # m3/day -> negative cfs
-            evap_df['evap_cfs'] = evap_df.sum(axis=1)
-            df = pd.merge(left=df, right=evap_df, how='left', left_index=True, right_index=True)
+            evap_df = pd.concat(dfs, axis=1) * (-35.3146667 / 86400)   # m3/day -> negative cfs
+            evap_daily = evap_df.sum(axis=1).reindex(df.index).fillna(0)
+            df = df.join(evap_df.reindex(df.index))                       # per reservoir, DRI daily
+            wyi = df.index.year + (df.index.month >= 10)
+            w = q.clip(lower=0)
+            w = w.where(w.groupby(wyi).transform('sum') > 0, 1.0)        # no flow: spread evenly
+            w = w.where(q.notna(), 0.0)
+            share = w / w.groupby(wyi).transform('sum')
+            df['evap_cfs'] = evap_daily.groupby(wyi).transform('sum') * share.fillna(0)
 
     # ---- Q + CU ----
     cols = df.columns
@@ -452,35 +505,50 @@ def naturalize_gage(gage, inp, nat_store):
     else:
         df['Q_NAT_cfs'] = df['Q_cfs']
 
-    # lagged return flows
+    # lagged return flows, storage change
     if 'irrigation_cfs' in cols:
         df['Q_NAT_noag'] = df['Q_NAT_cfs'] + df['irrigation_cfs']
         df['Q_NAT2_cfs'] = df['Q_NAT_noag'] - df['irrigation_diversion_cfs'] + df['lagged_rf_cfs']
-        df['Q_NAT2_cfs'] = np.where(df['Q_NAT2_cfs'] < 0, 0, df['Q_NAT2_cfs'])
     else:
         df['Q_NAT2_cfs'] = df['Q_NAT_cfs']
+    if res_names:
+        df['Q_NAT2_cfs'] = df['Q_NAT2_cfs'] + df['storage_change_cfs']
+    # unclipped water balance: frac_in's outlet volume (the floor at 0 adds water where lagged return
+    # flow exceeds observed winter flow, e.g. Uncompahgre at Delta)
+    df['nat2_water_balance_unclipped_cfs'] = df['Q_NAT2_cfs']
+    df['Q_NAT2_cfs'] = df['Q_NAT2_cfs'].clip(lower=0)
+    df['nat2_water_balance_cfs'] = df['Q_NAT2_cfs']
+    df['nat_method'] = 'water_balance'
 
-    # ---- basins below major reservoirs ----
-    import geopandas as gpd
-    basin = basins[basins.index == gage]
-    # A reservoir counts if >= RES_INSIDE_FRAC of its area is inside the basin. A strict
-    # `contains` misses reservoirs whose NHD polygon pokes past the delineated outlet at the
-    # dam (Dillon is 99.92% inside 09050700).
-    bgeom = basin.geometry.iloc[0]
-    res = inp['reservoirs']
-    res = res[res.intersects(bgeom)]
-    basin_res = res[res.geometry.intersection(bgeom).area / res.area >= RES_INSIDE_FRAC]
-    days = df['Q_cfs'].notna().sum()  # need 10 years of data
+    # ---- reservoir basins: routing where the inflow gages allow it ----
+    flow_af = df['Q_NAT2_cfs'].mean() * AF_PER_CFS_YEAR
+    cap_pct = 100 * capacity[res_names].sum() / flow_af if flow_af > 0 else np.inf
+    rd['storage_capacity_pct'] = cap_pct
     name = name_dict[gage].lower()
-    if (len(basin_res) > 0 and days > 3650) or ('below' in name and 'reservoir' in name):
-        reservoir_naturalize(gage, df, rd, basin, area, inp, nat_store,
-                             basin_res['gnis_name'].dropna().unique().tolist())
-    elif len(basin_res) > 0:
-        # too short to estimate frac_in (reservoir storage changes don't average out), and its
-        # Q_NAT2 would still carry reservoir regulation. Downstream basins use other inflows.
-        print(f'  {gage}: reservoir basin with < 10 years of data, Q_NAT2 set to NaN')
-        rd['short_record_res'] = True
-        df['Q_NAT2_cfs'] = np.nan
+    routed = set()
+    if cap_pct >= STORAGE_MISSING_MAX_PCT or ('below' in name and 'reservoir' in name):
+        routed = reservoir_naturalize(gage, df, rd, basins.loc[[gage]], area, inp, nat_store)
+
+    # ---- years with neither routing nor enough storage data -> NaN ----
+    wyi = df.index.year + (df.index.month >= 10)
+    has = inp['storage_has']
+    nan_years = []
+    for y in sorted(set(wyi[df['Q_cfs'].notna().values])):
+        if y in routed:
+            continue
+        miss = [n for n in res_names if not bool(has[n].get(y, False))]
+        if res_names and flow_af > 0 and 100 * capacity[miss].sum() / flow_af >= STORAGE_MISSING_MAX_PCT:
+            nan_years.append(y)
+    if nan_years:
+        sel = np.isin(wyi, nan_years)
+        df.loc[sel, 'Q_NAT2_cfs'] = np.nan
+        df.loc[sel, 'nat_method'] = 'none'
+        print(f'  {gage}: {len(nan_years)} water years without enough storage data -> NaN')
+    df.loc[df['Q_NAT2_cfs'].isna(), 'nat_method'] = 'none'
+    full = df.groupby(wyi)['nat_method'].agg(lambda m: m.mode().iloc[0])
+    rd['wy_routing'] = int((full == 'routing').sum())
+    rd['wy_water_balance'] = int((full == 'water_balance').sum())
+    rd['wy_nan_storage'] = len(nan_years)
 
     # ---- comparison with USBR ----
     monthly_df = df[['Q_NAT2_cfs', 'Q_NATUSBR_cfs']].dropna().resample('MS').mean()
@@ -496,14 +564,15 @@ def naturalize_gage(gage, inp, nat_store):
     return df.asfreq('D'), rd
 
 
-def reservoir_naturalize(gage, df, rd, basin, area, inp, nat_store, basin_res_names=()):
-    """Rebuild natural flow below reservoirs from naturalized inflow gages (in place on df).
+def reservoir_naturalize(gage, df, rd, basin, area, inp, nat_store):
+    """Rebuild natural flow in reservoir basins from naturalized inflow gages (in place on df).
 
-    frac_in = sum inflow Q_NAT2 / sum (outlet Q_NAT + dS) over the days the inflow set and the
-    outlet overlap. dS is the storage change of every trigger reservoir in the basin
-    (`basin_res_names`), including those above the inflow gages: outlet Q_NAT is measured below
-    all of them, so the denominator becomes the outlet's own de-regulated volume, independent
-    of the upstream estimates (errors upstream still self-correct at each outlet)."""
+    frac_in = sum inflow Q_NAT2 / sum outlet water balance (standard method + storage change of
+    every trigger reservoir in the basin + spread evap, before the floor at 0) over
+    the days the inflow set and the outlet overlap. Including reservoirs above the inflow gages
+    makes the denominator the outlet's own de-regulated volume, independent of the upstream
+    estimates (errors upstream still self-correct at each outlet). Only years with an inflow set
+    and frac_in > FRAC_IN_MIN are overwritten (nat_method = 'routing'); returns those water years."""
     basins, dm = inp['basins'], inp['dm']
     print(f'  {gage}: processing inflows')
     rd['below_res'] = True
@@ -515,17 +584,17 @@ def reservoir_naturalize(gage, df, rd, basin, area, inp, nat_store, basin_res_na
     contained = contained[contained.index.isin(list(nat_store))]
 
     if contained.empty:
-        print(f'  {gage}: contained basins empty, cant naturalize')
+        print(f'  {gage}: no gaged basins inside, water balance only')
         rd['contained_basins'] = False
-        df['Q_NAT2_cfs'] = np.nan
-        return
+        return set()
 
     rd['contained_basins'] = True
     contained = contained.sort_values(by='area_m2', ascending=False)
     contained_gages = contained.index.unique().to_list()
     # Q_NAT2 of contained basins (already processed, smallest first) + this gage's Q_NAT
+    wb = df['nat2_water_balance_unclipped_cfs'].copy()
     flow_subset = pd.concat([nat_store[c].rename(c) for c in contained_gages]
-                            + [df['Q_NAT_cfs'].rename(gage)], axis=1, join='outer')
+                            + [wb.rename(gage)], axis=1, join='outer')
 
     # good water years (< 37 missing days) of a set of columns, all present on the same days
     fwy = flow_subset.index.year + (flow_subset.index.month >= 10)
@@ -543,12 +612,10 @@ def reservoir_naturalize(gage, df, rd, basin, area, inp, nat_store, basin_res_na
     contained_gages = [g for g in contained_gages if g not in short.index]
     contained = contained[contained.index.isin(contained_gages)]
     frac_rows = rd['_frac_in'] = []  # -> frac_in.csv
-    # storage change of the trigger reservoirs in this basin (cfs; NaN outside a record -> 0)
-    sdS = inp.get('storage_dS', pd.DataFrame())
-    storage_res = [n for n in basin_res_names if n in sdS.columns]
-    no_storage_res = [n for n in basin_res_names if n not in sdS.columns]
-    storage_dS = sdS[storage_res] if storage_res else pd.DataFrame(index=df.index)
-    rd['storage_reservoirs'] = ';'.join(storage_res)
+    # storage change + spread evap already in the outlet water balance (for frac_in_no_storage)
+    res_terms = (df['storage_change_cfs'] if 'storage_change_cfs' in df.columns else 0) - \
+                (df['evap_cfs'] if 'evap_cfs' in df.columns else 0)
+    res_terms = pd.Series(res_terms, index=df.index)
 
     def select(candidates):
         """Largest non-overlapping sub-basins first; returns (gages, union geometry)."""
@@ -581,8 +648,6 @@ def reservoir_naturalize(gage, df, rd, basin, area, inp, nat_store, basin_res_na
                 ydf[cgage] = ydf[cgage].interpolate(method='linear')
 
         if len(use) == 0:
-            print(f'  no inflow data, cant reservoir naturalize for {year, gage}')
-            df.loc[startwy:endwy, 'Q_NAT2_cfs'] = np.nan
             rd[f'{year}_inflows'] = False
             continue
 
@@ -600,16 +665,11 @@ def reservoir_naturalize(gage, df, rd, basin, area, inp, nat_store, basin_res_na
             candidates.remove(worst)
 
         if not inflow_gages:
-            print(f'  no inflow set with {MIN_INFLOW_YEARS} years of overlap, cant reservoir '
-                  f'naturalize for {year, gage}')
-            df.loc[startwy:endwy, 'Q_NAT2_cfs'] = np.nan
             rd[f'{year}_inflows'] = False
             continue
 
         frac_covered = union_geom.area / basin.geometry.iloc[0].area
-        if frac_covered < 0.33:  # not enough inflow gages, can't naturalize at this scale
-            print(f'  frac covered: {frac_covered:.2f}, cant reservoir naturalize for {gage}')
-            df.loc[startwy:endwy, 'Q_NAT2_cfs'] = np.nan
+        if frac_covered < 0.33:  # not enough inflow gages, water balance this year
             rd[f'{year}_inflows'] = False
             continue
 
@@ -620,15 +680,14 @@ def reservoir_naturalize(gage, df, rd, basin, area, inp, nat_store, basin_res_na
         # total natural inflow vs outflow -> share not accounted for by ungaged inlets
         overlap = flow_subset[inflow_gages + [gage]].dropna()
         gaged_total = overlap[inflow_gages].sum(axis=1).sum()
-        dS_total = storage_dS.reindex(overlap.index).fillna(0).sum(axis=1).sum()
-        frac_in = gaged_total / (overlap[gage].sum() + dS_total)
+        frac_in = gaged_total / overlap[gage].sum()
         rd[f'{year}_frac_inflow'] = frac_in
         rd[f'{year}_frac_gaged_inflow_area'] = frac_covered
         frac_rows.append({'gage': gage, 'name': rd['name'], 'water_year': year,
                           'inflow_gages': ';'.join(inflow_gages), 'frac_in': frac_in,
-                          'frac_in_no_storage': gaged_total / overlap[gage].sum(),
-                          'storage_reservoirs': ';'.join(storage_res),
-                          'storage_missing_reservoirs': ';'.join(no_storage_res),
+                          'frac_in_no_storage': gaged_total / (overlap[gage].sum()
+                                                               - res_terms.reindex(overlap.index).sum()),
+                          'storage_reservoirs': rd.get('trigger_reservoirs', ''),
                           'frac_covered': frac_covered,
                           'overlap_start': overlap.index.min(), 'overlap_end': overlap.index.max(),
                           'overlap_water_years': n_good_years(inflow_gages + [gage])})
@@ -647,7 +706,7 @@ def reservoir_naturalize(gage, df, rd, basin, area, inp, nat_store, basin_res_na
               f'years): {sorted(short_overlap)}')
         rd['short_overlap_inflows'] = sorted(short_overlap)
     if len(all_inflows) == 0:
-        return
+        return set()
 
     ai_df = pd.concat(all_inflows)
     raw_inflows = list(ai_df.columns)
@@ -657,7 +716,7 @@ def reservoir_naturalize(gage, df, rd, basin, area, inp, nat_store, basin_res_na
         df[f'igage_{igage}'] = np.nan
 
     name_dict = inp['name_dict']
-    yearly_rows = []
+    yearly_rows, routed = [], set()
     for year in years:
         if not rd.get(f'{year}_inflows'):
             continue
@@ -672,13 +731,15 @@ def reservoir_naturalize(gage, df, rd, basin, area, inp, nat_store, basin_res_na
         ydf['inflow_sum_routed'] = ydf[[f'{g}_routed' for g in y_inflows]].sum(axis=1, skipna=False)
         ydf['inflow_sum'] = ydf[y_inflows].sum(axis=1, skipna=False)
 
-        if frac_in > 0.5:
+        if frac_in > FRAC_IN_MIN:
             # < 1: assume the unaccounted area behaves like the gaged inflows
             # > 1: natural losses downstream (riparian ET, channel losses) or unaccounted CU
             df.loc[startwy:endwy, 'Q_NAT2_cfs'] = ydf['inflow_sum_routed'] / frac_in
-        else:  # frac in <= 0.5
-            df.loc[startwy:endwy, 'Q_NAT2_cfs'] = np.nan
-            continue  # scaling not applied this year, so nothing to validate
+            df.loc[startwy:endwy, 'nat_method'] = 'routing'
+            rd[f'{year}_routed'] = True
+            routed.add(year)
+        else:  # water balance this year; scaling not applied, so nothing to validate
+            continue
 
         # validation: hold out each inflow gage and predict it from the others. The keys
         # below only exist for years with >1 inflow gage and frac_covered > 0.6 (this
@@ -719,6 +780,7 @@ def reservoir_naturalize(gage, df, rd, basin, area, inp, nat_store, basin_res_na
                              'mean_share': np.mean([r['share'] for r in yrs]), **stats})
         print(f"  {gage}, {igage}, nse {stats['nse']:.2f}, pbias {stats['pbias']:.1f}, r {stats['r']:.2f}")
     rd['_validation'] = (summary_rows, yearly_rows)
+    return routed
 
 
 VAL_SUMMARY_COLS = ['gage', 'name', 'inflow_gage', 'inflow_name', 'n_years', 'mean_share',
@@ -742,24 +804,22 @@ def fit_stats(obs, sim):
 # --------------------------------------------------------------------------
 def app_columns(df):
     """Columns the app needs: anything with 'Q' plus consumptive use by type."""
-    cu_cols = [f'{t}_cfs' for t in list(USE_DICT) + ['evap']]
+    cu_cols = [f'{t}_cfs' for t in list(USE_DICT) + ['evap', 'storage_change']]
     return [col for col in df.columns if 'Q' in col or col in cu_cols]
 
 
 def basin_info_row(rd, area_km2):
     """One row of timeseries/basin_info.csv (the app's basin panel) from a gage's diagnostics.
 
-    inflow_gages: 'gage:first_wy-last_wy:n_years' entries joined by ';' (below-reservoir only).
+    inflow_gages: 'gage:first_wy-last_wy:n_years' entries joined by ';' over the routed years
+    (reservoir basins only). method 'below_reservoir' = reservoir basin (some years may use the
+    water balance; see nat_results.csv wy_routing / wy_water_balance).
     """
-    if rd.get('below_res'):
-        method = 'below_reservoir'
-    elif rd.get('short_record_res'):
-        method = 'reservoir_short_record'
-    else:
-        method = 'standard'
+    method = 'below_reservoir' if rd.get('below_res') else 'standard'
     years = defaultdict(list)
     for key, val in rd.items():
-        if key.endswith('_inflows') and key[:4].isdigit() and isinstance(val, list):
+        if (key.endswith('_inflows') and key[:4].isdigit() and isinstance(val, list)
+                and rd.get(f'{key[:4]}_routed')):
             for g in val:
                 years[g].append(int(key[:4]))
     inflows = ';'.join(f"{g}:{min(y)}-{max(y)}:{len(y)}"

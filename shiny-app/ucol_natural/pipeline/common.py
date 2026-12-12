@@ -37,9 +37,9 @@ DIVERSION_RAW_DIR = DIVERSION_WORK_DIR / "raw"           # per-source, per-site 
 DIVERSION_PROC_DIR = DIVERSION_WORK_DIR / "processed"    # combined / filtered / filled tables
 DIVERSIONS_PATH = DIVERSION_PROC_DIR / "diversions_filtered_filled_cfs.parquet"
 EVAP_DIR = DATA_DIR / "evap"
-STORAGE_RAW_DIR = DATA_DIR / "usbr_storage"                 # USBR HydroData downloads, per site
-STORAGE_PATH = DATA_DIR / "reservoir_storage_af.parquet"   # daily storage (af), one column per
-                                                            # trigger reservoir (NHD gnis_name)
+STORAGE_RAW_DIR = DATA_DIR / "storage"                      # storage.py downloads, per source + site
+STORAGE_PATH = DATA_DIR / "reservoir_storage_daily_af.parquet"  # daily storage (af), one column per
+                                                            # trigger reservoir (storage_reservoirs.csv name)
 NATURALIZED_FULL_DIR = DATA_DIR / "naturalized_full"     # every diversion column, for checking
 NAT_RESULTS_PATH = DATA_DIR / "nat_results.csv"
 NHD_DIR = DATA_DIR / "nhd"                                # download_nhd.py (NHD HR flowlines)
@@ -61,8 +61,8 @@ IRRIGATION_PATH = SPATIAL_DIR / "basin_irrigation_percentages.csv"
 DIST2STREAM_PATH = SPATIAL_DIR / "basin_dist2stream_gmia_art-per.csv"   # irr_dist2stream.py
 DIST_MATRIX_PATH = SPATIAL_DIR / "dist_matrix.csv"
 USBR_NAT_FLOWS_PATH = SPATIAL_DIR / "usbr_nat_flows.csv"
-# trigger reservoirs (NHD > 3 km2, naturalize.py) -> USBR HydroData storage site ids
-STORAGE_SITES_PATH = SPATIAL_DIR / "trigger_reservoir_storage_sites.csv"
+# trigger reservoirs: storage record (USBR HydroData, CDSS, Utah DWRi) and > 1,000 af (storage.py)
+STORAGE_SITES_PATH = SPATIAL_DIR / "storage_reservoirs.csv"
 
 # --------------------------------------------------------------------------
 # Settings
@@ -74,7 +74,7 @@ CMS_TO_CFS = 35.3147
 # Below-reservoir leave-one-out validation (naturalize.py, plot_inflow_validation.py): only
 # score an inflow gage in water years when its share of the basin's estimated natural flow
 # is within these bounds. Above 50%, the other gages carry less than half the flow, so the
-# basin itself would fail naturalize.py's frac_in > 0.5 rule and not be naturalized.
+# basin itself would fail the frac_in > 0.5 rule (0.75 since 2026-12-11; bounds not revisited).
 MIN_VALIDATION_SHARE = 0.10
 MAX_VALIDATION_SHARE = 0.50
 
@@ -154,10 +154,12 @@ def df_to_geodataframe(df, lat_col="lat", lon_col="lon", crs="EPSG:4326", drop_l
     return gdf
 
 
-def fill_discharge_data(df: pd.DataFrame, col_names=("Q_cms",)) -> pd.DataFrame:
-    """Fills missing values in a streamflow time series between the first and last valid dates:
-    - Winter months (Oct-Apr): Filled only if gap size <= 182 days.
-    - Non-winter months (May-Sep): Filled only if gap size < 7 days.
+def fill_discharge_data(df: pd.DataFrame, col_names=("Q_cms",), winter_max_days=182,
+                        summer_max_days=6) -> pd.DataFrame:
+    """Fills missing values in a time series between the first and last valid dates:
+    - Winter months (Oct-Apr): Filled only if gap size <= winter_max_days (streamflow 182).
+    - Non-winter months (May-Sep): Filled only if gap size <= summer_max_days (streamflow 6).
+    Reservoir storage uses 200 / 30 (storage.py).
     Adds a boolean `<col>_filled` flag column for each column processed.
     """
     df = df.copy()
@@ -180,8 +182,8 @@ def fill_discharge_data(df: pd.DataFrame, col_names=("Q_cms",)) -> pd.DataFrame:
         gap_id = (~is_missing).cumsum()
         gap_sizes = df.groupby(gap_id)[col_name].transform('size')
 
-        winter_missing = is_missing & is_winter & (gap_sizes <= 182)
-        summer_missing = is_missing & is_summer & (gap_sizes < 7)
+        winter_missing = is_missing & is_winter & (gap_sizes <= winter_max_days)
+        summer_missing = is_missing & is_summer & (gap_sizes <= summer_max_days)
         to_fill = winter_missing | summer_missing
 
         filled_series = df[col_name].interpolate(method='time')

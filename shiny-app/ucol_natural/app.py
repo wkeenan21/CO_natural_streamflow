@@ -23,15 +23,10 @@ ucol = gpd.read_parquet(SPATIAL_DIR / "UCOL.parquet").to_crs(epsg=4326)
 gages = gpd.read_parquet(SPATIAL_DIR / "all_UCOL_gages.parquet").to_crs(epsg=4326)
 basins = gpd.read_parquet(SPATIAL_DIR / "all_UCOL_basins.parquet").to_crs(epsg=4326)
 dvrs = gpd.read_parquet(SPATIAL_DIR / "ucrb_diversion_master_table.parquet").to_crs(epsg=4326)
-res = gpd.read_parquet(SPATIAL_DIR / "all_UCOL_reservoirs.parquet").to_crs(epsg=4326)
-res_centroid = gpd.read_parquet(SPATIAL_DIR / "all_UCOL_reservoirs_centroids.parquet").to_crs(epsg=4326)
-
-# filter reservoirs...
-res = res[res.areasqkm>0.5].copy()
-res_centroid = res_centroid[res_centroid.areasqkm>0.5].copy()
-
-# fix geometry
-res.geometry = res.geometry.make_valid()
+# trigger reservoirs (storage record, > 1,000 af): the only reservoirs drawn
+_res = pd.read_csv(SPATIAL_DIR / "storage_reservoirs.csv")
+res_points = gpd.GeoDataFrame(_res[['name', 'source', 'capacity_af']],
+                              geometry=gpd.points_from_xy(_res.lon, _res.lat), crs=4326)
 
 # make gage column
 gages['gage'] = gages.index
@@ -143,8 +138,7 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
             # style watersheds, diversions, reservoirs
             wshed_style={"color": "blue", "weight": 2, "fillColor": "lightblue", "fillOpacity": 0.25, 'interactive': False}
             diversion_legend_style = {"radius": 4, "fillOpacity": 0.5, "weight": 1, "color": 'gray', 'fillColor':'gray'}
-            res_style={"color": "#e6ab02", "weight": 2, "fillColor": "lightblue", "fillOpacity": 0.25, 'interactive': False}
-            res_c_style = {"radius": 4, "fillOpacity": 0.5, "weight": 1, "color": '#e6ab02'}
+            res_c_style = {"radius": 6, "fillOpacity": 0.9, "weight": 1, "color": '#8a6d00', "fillColor": '#ffd400'}
 
             m = L.Map(center=(center_lat, center_lon), zoom=6, scroll_wheel_zoom=True, layers=[osm_layer, gages_layer, ucol_layer])
 
@@ -172,7 +166,6 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
                 names = list(CU_COLORS.keys())
                 names.append('Active Watershed')
                 names.append('Reservoirs')
-                names.append('Reservoir Centroids')
                 for layer in list(m.layers):
                     if layer.name in names:
                         m.remove_layer(layer)
@@ -207,28 +200,17 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
                             diversions_layer.on_click(div_click)
                             m.add_layer(diversions_layer)
 
-                    # Res handling
-                    selected_ress = gpd.clip(res, selected_basin_df).copy()
-                    selected_ress_c = gpd.clip(res_centroid, selected_basin_df).copy()
-
-                    if not selected_ress.empty:
-                        # res polygons
-                        res_layer = L.GeoData(
-                            geo_dataframe=selected_ress,
-                            style=res_style,
+                    # trigger reservoirs in the basin (yellow points)
+                    selected_ress_c = gpd.clip(res_points, selected_basin_df).copy()
+                    if not selected_ress_c.empty:
+                        res_c_layer = L.GeoData(
+                            geo_dataframe=selected_ress_c,
+                            point_style={"type": "circle"},
+                            style=res_c_style,
                             interactive=False,
                             name='Reservoirs'
                         )
-                        # res centroids
-                        res_c_layer = L.GeoData(
-                            geo_dataframe=selected_ress_c,
-                            point_style={"type": "circle"}, 
-                            style=res_c_style,
-                            interactive=False,
-                            name='Reservoir Centroids'
-                        )
                         res_c_layer.on_click(res_click)
-                        m.add_layer(res_layer)
                         m.add_layer(res_c_layer)
 
                 m.center = (lat, lon)
@@ -269,7 +251,9 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
                     return
 
                 props = feature.get("properties", {})
-                point_name = props.get("gnis_name", "Unknown Location")
+                cap = props.get("capacity_af")
+                point_name = props.get("name", "Unknown Location") + (
+                    f" ({cap:,.0f} af)" if isinstance(cap, (int, float)) else "")
                 coords = feature.get("geometry", {}).get("coordinates", [])
 
                 if len(coords) < 2:
@@ -334,10 +318,7 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
                     <span style="display: inline-block; width: 16px; height: 12px; border: 2px solid {wshed_style['color']}; background-color: rgba(173, 216, 230, 0.25); margin-right: 8px;"></span>
                     <span>Active Watershed</span>
                 </div>
-                <div style="display: flex; align-items: center; margin-top: 4px;">
-                    <span style="display: inline-block; width: 16px; height: 12px; border: 2px solid {res_style['color']}; background-color: rgba(173, 216, 230, 0.25); margin-right: 8px;"></span>
-                    <span>Reservoir</span>
-                </div>
+
 
                 <!-- Points -->
                 <div style="display: flex; align-items: center; margin-top: 4px;">
@@ -348,6 +329,11 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
                 <div style="display: flex; align-items: center; margin-top: 4px;">
                     <span style="display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1px solid {diversion_legend_style['color']}; background-color: {diversion_legend_style['fillColor']}; margin-right: 11px; margin-left: 3px;"></span>
                     <span>Diversion</span>
+                </div>
+
+                <div style="display: flex; align-items: center; margin-top: 4px;">
+                    <span style="display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1px solid {res_c_style['color']}; background-color: {res_c_style['fillColor']}; margin-right: 11px; margin-left: 3px;"></span>
+                    <span>Reservoir (storage data)</span>
                 </div>
             </div>
             """

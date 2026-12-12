@@ -15,7 +15,7 @@ Outputs
     pipeline/data/streamflow_cms.parquet              daily mean Q (cms), one column per gage
     pipeline/data/diversions/processed/diversions_filtered_filled_cfs.parquet
     pipeline/data/evap/<RES_NAME>.parquet             daily reservoir evaporation (DRI)
-    pipeline/data/reservoir_storage_af.parquet        daily storage of the trigger reservoirs (USBR)
+    pipeline/data/reservoir_storage_daily_af.parquet  daily storage of the trigger reservoirs (storage.py)
 
 Static inputs (basins, gages, reservoirs, irrigation, distance matrix, USBR natural
 flows) are not downloaded here; they live in shiny-app/ucol_natural/spatial_data/.
@@ -196,46 +196,11 @@ def update_evap(lookback_days=EVAP_LOOKBACK, full=False):
 
 
 # --------------------------------------------------------------------------
-# Reservoir storage (USBR Upper Colorado HydroData, public, no key)
+# Reservoir storage (USBR HydroData, CDSS telemetry, Utah DWRi): see storage.py
 # --------------------------------------------------------------------------
-HYDRODATA_URL = "https://www.usbr.gov/uc/water/hydrodata/reservoir_data"
-
-
 def update_storage():
-    """Daily end-of-day storage (af) of the trigger reservoirs, for naturalize.py's frac_in.
-
-    Each HydroData site's full record is small, so it is re-downloaded every run (no merge
-    window). A failed site keeps its cached CSV. Sites listed under one reservoir are combined
-    (first non-missing value)."""
-    sites = pd.read_csv(C.STORAGE_SITES_PATH, dtype=str).fillna("")
-    cols, n_fail = {}, 0
-    for _, r in sites.iterrows():
-        series = None
-        for sid in [s for s in r.usbr_site_ids.split(";") if s]:
-            path = C.STORAGE_RAW_DIR / f"storage_{sid}.csv"
-            try:
-                resp = requests.get(f"{HYDRODATA_URL}/{sid}/csv/17.csv", timeout=120)
-                resp.raise_for_status()
-                if not resp.text.startswith("datetime"):
-                    raise ValueError("unexpected response (not a HydroData CSV)")
-                path.write_text(resp.text)
-            except Exception as e:
-                n_fail += 1
-                print(f"  storage download failed for {r.gnis_name} (site {sid}): {e}"
-                      + ("; using cached copy" if path.exists() else ""))
-            if not path.exists():
-                continue
-            s = pd.read_csv(path, parse_dates=["datetime"]).set_index("datetime").iloc[:, 0]
-            s = s[~s.index.duplicated()]
-            series = s if series is None else series.combine_first(s)
-        if series is None:
-            print(f"  storage: no record for {r.gnis_name}")
-            continue
-        cols[r.gnis_name] = series
-    df = pd.DataFrame(cols).sort_index().asfreq("D")
-    df.index.name = "date"
-    df.to_parquet(C.STORAGE_PATH)
-    print(f"storage: {df.shape[1]} reservoirs written to {C.STORAGE_PATH} ({n_fail} site downloads failed)")
+    import storage
+    storage.update_storage()
 
 
 # --------------------------------------------------------------------------

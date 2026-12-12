@@ -21,7 +21,8 @@ outputs are reused as static inputs. Only data that changes over time is automat
     irrigation step (`naturalize.recompute_irrigation`, same formula as the pipeline; reproduces
     the stored Q_NAT2 to < 0.15 cfs with default values) on the full record. The plot shows the
     default estimate dotted; the download carries the recomputed columns plus
-    `Q_NAT2_default_cfs`. Below-reservoir basins aren't adjustable yet. Runs in conda env `for_shiny`.
+    `Q_NAT2_default_cfs`. Below-reservoir basins aren't adjustable yet. The map draws only the
+    trigger reservoirs (`storage_reservoirs.csv`) as yellow points. Runs in conda env `for_shiny`.
     Paths are relative to `app.py` (`APP_DIR`). It reads `timeseries/<gage>.parquet`
     and falls back to the old `<gage>.csv` when no parquet exists.
   - `pipeline/`: data pipeline (see below).
@@ -52,34 +53,53 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
   `pipeline/data/` (gitignored). After the first full run, only a recent window is
   re-downloaded and merged in (streamflow 120 d, diversions 730 d, evap 365 d). If a site
   fails, its cached copy is used. Flags: `--only`, `--full`, `--plots`,
-  `--refresh-evap-reservoirs`. `storage` (added 2026-12-03): daily storage of the 24 trigger
-  reservoirs (NHD > 3 km2) from USBR Upper Colorado HydroData (public, no key), full record
-  each run; site ids in `spatial_data/trigger_reservoir_storage_sites.csv` (Wolford Mountain has
-  no USBR record; Williams Fork and Shadow Mountain start 2005) -> `pipeline/data/reservoir_storage_af.parquet`.
+  `--refresh-evap-reservoirs`. `storage` (`storage.py`, 2026-12-11): daily storage of the 78
+  trigger reservoirs, full record each run, from USBR HydroData (no key), CDSS telemetry
+  (`CDSS_API_KEY` optional) and Utah DWRi (`dvrtview.exe`; the SensorThings API is used only to
+  find stations) -> `pipeline/data/reservoir_storage_daily_af.parquet`, raw copies in
+  `pipeline/data/storage/`. Site table `spatial_data/storage_reservoirs.csv` (one-off,
+  `storage.py --build-sites`): every storage station inside UCOL with data after WY1980, merged
+  across sources by name token + < 10 km (priority USBR > CDSS > Utah; reviewed overrides in
+  `MERGE_SAME` / `MERGE_DIFFERENT`), location = member point nearest an NHD reservoir polygon,
+  kept when capacity > 1,000 af. Capacity = largest water-year 95th percentile <= 2x their
+  median (raw maxima are spiky). QC (`qc_storage`): outside [0, 1.05 cap], Hampel (7-day, 5 MAD
+  and > 2% cap; readings with < 3 neighbours are kept, early USBR records are monthly),
+  water years stuck at 0, excursions > 15% cap that reverse within 60 days, CDSS partial days.
+  `storage_change_cfs`: gap fill with `C.fill_discharge_data` at 200 days Oct-Apr / 30 days
+  May-Sep (CDSS telemetry is off in winter), 30-day centered mean, daily difference.
 - `diversions.py`: per-source fetchers plus the USGS filter (`divfilter`) and gap fill
   (`fill_missing_diversion_records`). It is tested against the original USGS functions and
   matches to rounding error.
 - `naturalize.py`: port of workflow.py's "MERGE DIVERSIONS WITH STREAMFLOW" loop. Basins are
   processed smallest to largest; final `Q_NAT2_cfs` is kept in memory (`nat_store`) for
-  below-reservoir basins. Below a reservoir, Q_NAT2 = sum of routed inflow Q_NAT2 / frac_in,
-  so each inflow carries its own basin's Glover lag. A basin is below a reservoir when >= 99% of a > 3 km2 reservoir's area
-  is inside it (`RES_INSIDE_FRAC`; a strict `contains` missed Dillon at 09050700) or its name has
-  "below" and "reservoir". frac_in must be fitted on >= 10 good water
-  years where the whole inflow set and the outlet overlap (`MIN_INFLOW_YEARS`); otherwise the
-  shortest-record gage is dropped and the set reselected (Archuleta keeps Vallecito Creek instead
-  of Los Pinos at La Boca). **frac_in = Σ inflow Q_NAT2 / Σ (outlet Q_NAT + ΔS)** over the overlap
-  days, one value per inflow set; ΔS = storage change of every trigger reservoir in the basin
-  (including those above the inflow gages; 0 outside a record). Outlet Q_NAT is measured below
-  all of them, so this de-regulates the outlet's own volume and keeps it independent of upstream
-  estimates (upstream errors still self-correct downstream). Added 2026-12-03 after the
-  `scripts/v3/storage_frac_in_*.py` diagnostics: long-term drawdown/fill biased frac_in (Lees
-  Ferry/Powell, Gunnison at Delta/Blue Mesa, Bluff/Navajo, Green River WY/Fontenelle). The
-  10-year rule and frac_in > 0.5 rule are unchanged (storage didn't lift Shadow Mountain 0.18
-  or Windy Gap 0.45; likely C-BT diversion accounting). `frac_in.csv` also has
-  `frac_in_no_storage` and the reservoirs used. frac_in > 1 is allowed (riparian ET, channel losses, unaccounted CU);
-  per basin-year values go to `pipeline/data/frac_in.csv`. The year loop runs over water years. Reservoir basins with <= 10 years of
-  record (the workflow.py rule) get Q_NAT2 = NaN (`short_record_res`), and downstream basins
-  fall back to other inflows (e.g. Farmington uses Archuleta + Animas instead of Bolack Ranch).
+  reservoir basins downstream. Two methods (2026-12-11), chosen per water year:
+  - **Water balance** (every basin): Q_NAT2 = standard method (CU added back, irrigation diversion
+    removed, Glover-lagged return flow) + `storage_change_cfs` (sum of the smoothed storage change
+    of the trigger reservoirs in the basin, 0 where a record is missing), floored at 0.
+    Trigger reservoirs = `storage_reservoirs.csv` points inside the basin. DRI evaporation is used
+    only in basins with a trigger reservoir: each water year's total is spread over its days in
+    proportion to the day's share of that year's natural flow (`evap_cfs`; the DRI daily values
+    stay in `evap_<name>` in naturalized_full). Basins without triggers have no evap term.
+  - **Routing** (reservoir basins: trigger capacity >= 10% of mean annual natural flow, or
+    "below" + "reservoir" in the name): Q_NAT2 = sum of Muskingum-routed inflow Q_NAT2 / frac_in,
+    so each inflow carries its own basin's Glover lag. **frac_in = Σ inflow Q_NAT2 / Σ outlet
+    water balance before the floor at 0** (`nat2_water_balance_unclipped_cfs`; the floor added
+    ~22% at Uncompahgre at Delta, where lagged return flow exceeds winter flow) over the overlap days (>= 3 good water years, `MIN_INFLOW_YEARS`; was 10),
+    inflow set covering >= 33% of the area, used when frac_in > 0.75 (`FRAC_IN_MIN`; was 0.5).
+    Otherwise the shortest-record gage is dropped and the set reselected. frac_in > 1 is allowed
+    (riparian ET, channel losses, unaccounted CU).
+  - A year without routing is NaN when the trigger reservoirs lacking storage that year (< 80% of
+    days, `STORAGE_YEAR_MIN_FRAC`) hold >= 10% of the basin's mean annual natural flow
+    (`STORAGE_MISSING_MAX_PCT`); before McPhee, Ridgway and Lake Nighthorse first filled their
+    storage change counts as 0, not missing (`FIRST_FILL`). The old short-record NaN rule and
+    the NHD-polygon trigger (`RES_INSIDE_FRAC`) are gone.
+  Why: at the 13 gages with USBR natural flows the water balance matched USBR monthly as well
+  as routing (`scripts/v3/routing_vs_waterbalance_daily.py`), but routing is kept where data
+  allow because it is more physically defensible (and smoother below big dams). Per-day method
+  in `nat_method` (naturalized_full), water-balance series in `nat2_water_balance_cfs`, per-gage
+  counts in nat_results.csv (`wy_routing`, `wy_water_balance`, `wy_nan_storage`,
+  `storage_capacity_pct`, `trigger_reservoirs`). Per basin-year frac_in (with
+  `frac_in_no_storage`) in `pipeline/data/frac_in.csv`.
   Outputs: `timeseries/<gage>.parquet` (app columns), `timeseries/basin_info.csv` (app basin
   panel: method, CU factor, Glover distance, inflow gages as `gage:wy1-wy2:n;...`),
   `pipeline/data/naturalized_full/`, `pipeline/data/nat_results.csv`,
@@ -87,7 +107,7 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
   Below-reservoir validation: each inflow gage is held out and predicted from the others
   (same dates as `frac_in`, per-year inflow set and `frac_covered`, skipped in years it carries
   < 10% or > 50% of the basin's estimated natural flow, `C.MIN/MAX_VALIDATION_SHARE` in
-  common.py; above 50% the other gages couldn't pass the frac_in > 0.5 rule). NSE/PBIAS/r go to
+  common.py; chosen for the old frac_in > 0.5 rule, not revisited for 0.75). NSE/PBIAS/r go to
   `pipeline/data/inflow_validation.csv` (per basin + inflow gage) and
   `inflow_validation_by_year.csv`. Whole-record PBIAS is ~0 by construction (in-sample ratio).
   In-sample is intended (decided 2026-11-13): the method only reconstructs years that have
@@ -100,6 +120,10 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
   Q_NAT2 at the 10 gages of `usbr_median_hydrographs.py` -> `plots/sensitivity_metrics.pdf`
   (values in `pipeline/data/plots/sensitivity_metrics.csv`). "Efficiency" = consumed fraction
   (CU factor), so higher efficiency -> more depletion added back -> higher natural flow.
+  One-at-a-time runs (2026-12-09) in `pipeline/data/sensitivity_oat/<ie-low|ie-high|T-1000|T-50000>/`
+  (efficiency as above at T = 5,000; T = 1,000 / 50,000 ft2/day via --timescale-mult 5 / 0.1 at
+  production efficiency). `plot_sensitivity_oat.py` -> `plots/sensitivity_oat_hydrographs.pdf`:
+  median hydrographs, left = efficiency, right = transmissivity (White nr Watson, Bluff, Lees Ferry).
 - `plot_inflow_validation.py`: "Ungaged Inflows Leave-One-Out Validation" figure
   (`plots/inflow_validation_by_year.pdf` at the repo root; figure PDFs go to `C.FIGURES_DIR`): median yearly NSE (top left) and percent
   bias (bottom left) per water year with the IQR shaded, and a map (right; bigmap.jpg layers, Esri
@@ -180,6 +204,12 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
      `update_inputs.py` run downloads it under its own siteName. From WY1986 to WY2010 the two canals fall 40-120 cfs short of USBR's
      McPhee balance (Great Cut Dike jumps ~110 -> ~190 cfs in 2011); not resolved. Pre-change
      files are in the session scratchpad (`before_great_cut/`).
+  7. **Blue River below Dillon and the UCRB outline** (2026-12-11): in `all_UCOL_basins.parquet`,
+     09050700 was missing part of its watershed (11% of Blue River near Dillon, 09046600, lay outside
+     it); unioned with 09046600, one 0.0007 km2 sliver hole filled (830 -> 866 km2). `UCOL.parquet`
+     is now the union of all 284 sub-basin polygons (279,993 -> 280,090 km2) so every sub-basin lies
+     inside it; the 09380000 (Lees Ferry) row in `all_UCOL_basins.parquet` got the same polygon. 09050700's
+     `basin_irrigation_percentages.csv` and dist2stream rows still come from the old polygon.
 - **Required inputs not in the repo yet:** `pipeline/inputs/diversions/` needs
   `ucrb_diversion_master_table.csv` and the `nmose_`, `utdwr_`, `cuwcd_` and
   `wyseo_historical_data/` folders, copied from
@@ -211,7 +241,7 @@ validation, added the 5% share rule, validation CSVs and `plot_inflow_validation
    cloud storage, **not committed to git** (the repo history is already ~3 GB).
 6. Deployment plan: archive a frozen dataset plus code on Zenodo/HydroShare (DOI) for the
    paper; host the app on Posit Connect Cloud.
-7. **To do (paper):** write up the manual input changes (steps 1-6 under "MANUAL CHANGES TO
+7. **To do (paper):** write up the manual input changes (steps 1-7 under "MANUAL CHANGES TO
    INPUTS") in the supporting information: the Dolores Tunnel, South Canal and Great Cut Dike
    reclassified as exports with their delivery points, the extra Great Cut Dike irrigation point,
    the basin polygon fixes, Ridgway Reservoir and the Loutsenhizer Arroyo removal, each with why.
@@ -246,6 +276,7 @@ validation, added the 5% share rule, validation CSVs and `plot_inflow_validation
 Unit suffix `_cms` / `_cfs` / `_mmd`. Key columns: `Q_cfs` (observed, gap-filled),
 `Q_unfilled_cfs` (observed), `Q_CU_cfs` (total consumptive use), `<type>_cfs` per CU type
 (irrigation, municipal, interbasin, industrial, hydropower, intrabasin, transbasin, evap),
+`storage_change_cfs` (trigger-reservoir storage change added to Q_NAT2, + = filling),
 `Q_NAT_cfs`, **`Q_NAT2_cfs` (main product; below reservoirs built from Muskingum-routed
 inflows)**, `Q_NATUSBR_cfs`. `Q_NAT3_cfs` (routed version) was merged into `Q_NAT2_cfs` on
 2026-10-28; the old CSVs still have it. The app depends on these names, so a rename must update `naturalize.py`
