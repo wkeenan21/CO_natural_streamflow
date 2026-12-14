@@ -12,17 +12,17 @@ record from USBR HydroData, CDSS or Utah DWRi, > 1,000 af) inside the basin.
   Water balance (every basin):
   Q_NAT_cfs   = Q_cfs - evap_cfs - Q_CU_cfs   (add back consumptive use and reservoir evap)
   Q_NAT2_cfs  = Q_NAT_cfs with irrigation diversions removed and Glover-lagged return flows added
-                back, plus storage_change_cfs (sum of the trigger reservoirs' smoothed storage
-                change, 0 where a record is missing), floored at 0. evap_cfs (DRI) is used only in
+                back, plus storage_change_cfs (15-day mean of the trigger reservoirs' summed storage
+                change, 0 where a record is missing); not floored at 0 (since 2026-12-14). evap_cfs (DRI) is used only in
                 basins with a trigger reservoir: each water year's total, spread over the days in
                 proportion to the day's share of that year's natural flow.
-  Routing (reservoir basins: trigger capacity >= STORAGE_MISSING_MAX_PCT of mean annual natural
-  flow, or 'below' + 'reservoir' in the name), per water year when an inflow set exists:
+  Routing (reservoir basins: trigger median annual storage swing >= STORAGE_MISSING_MAX_PCT of mean
+  annual natural flow, or 'below' + 'reservoir' in the name), per water year when an inflow set exists:
                 Q_NAT2_cfs = Muskingum-routed naturalized inflow gages / frac_in, with
                 frac_in = sum inflow Q_NAT2 / sum outlet water-balance Q_NAT2 over >= MIN_INFLOW_YEARS
                 water years of overlap, used when frac_in > FRAC_IN_MIN (see reservoir_naturalize).
                 Other years use the water balance, or NaN when the trigger reservoirs without
-                storage that year hold >= STORAGE_MISSING_MAX_PCT of mean annual natural flow.
+                storage that year swing >= STORAGE_MISSING_MAX_PCT of mean annual natural flow.
   nat_method   per day: routing / water_balance / none (full outputs only).
   Q_NATUSBR_cfs  USBR monthly natural flow spread to daily, for comparison.
 
@@ -41,6 +41,7 @@ Outputs
 """
 import argparse
 import json
+import math
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -69,6 +70,10 @@ FLOOD_EFF, SPRINK_EFF, DRIP_EFF = 0.5, 0.8, 0.9
 GLOVER_T = 5000.0         # transmissivity (ft^2/day)
 GLOVER_S = 0.20           # specific yield
 GLOVER_MAX_LAG_DAYS = 365 * 5
+# Share of irrigation return flow that comes back over the surface (tailwater, ditch spills) on
+# the day of diversion; the rest goes through the Glover aquifer response (2026-12-14; was all
+# Glover).
+SURFACE_RETURN_FRAC = 0.5
 
 # Below reservoirs, frac_in is fitted on the days when the whole inflow set and the outlet have
 # natural flow. That overlap must cover at least MIN_INFLOW_YEARS good water years (< 37 missing
@@ -80,18 +85,23 @@ GLOVER_MAX_LAG_DAYS = 365 * 5
 # used only when frac_in > FRAC_IN_MIN (0.5 until 2026-12-11); otherwise the water balance.
 MIN_INFLOW_YEARS = 3
 FRAC_IN_MIN = 0.75
-# Reservoir basin (tries routing) = trigger capacity >= this % of mean annual natural flow. In a
-# water year without routing, the basin is NaN when the trigger reservoirs lacking storage that
-# year hold >= this % (not enough data to trust the water balance).
-STORAGE_MISSING_MAX_PCT = 10.0
+# Reservoir basin (tries routing) = trigger reservoirs' median annual storage swing (water-year
+# max - min, storage.median_annual_swing; capacity when a reservoir has no full water year) >= this
+# % of mean annual natural flow. In a water year without routing, the basin is NaN when the trigger
+# reservoirs lacking storage that year swing >= this %. Was capacity at 10% until 2026-12-14: swing
+# measures how much a reservoir actually shifts flow (median 50% of capacity).
+STORAGE_MISSING_MAX_PCT = 5.0
 # a reservoir has storage in a water year when >= this share of its days have a storage change
 STORAGE_YEAR_MIN_FRAC = 0.8
-# storage change is a plain daily difference (storage.SMOOTH_DAYS = 1). In a basin with both a
-# non-zero trigger-reservoir storage change and a non-zero export/import (siteUse below), the
-# storage change and those diversion records are both smoothed with a TRANSFER_SMOOTH_DAYS centered
-# mean, so reservoir releases cancel against the operator-set transfer records they feed
-# (2026-12-14; was a 30-day mean of storage everywhere, diversions unsmoothed).
-TRANSFER_SMOOTH_DAYS = 15
+# Trigger-reservoir storage change (a plain daily difference from storage.py) always gets a
+# STORAGE_SMOOTH_DAYS centered mean: daily readings are noisy (winter/ice, coarse resolution) and
+# one-day swings made negative natural flow (Yampa above Stagecoach). In a basin with both storage
+# change and a non-zero export/import (TRANSFER_USES), those diversion records get the same mean, so
+# reservoir releases cancel against the operator-set transfer records they feed. History: 30-day
+# storage mean everywhere until 2026-12-14; then storage + transfers 15-day only in transfer
+# basins, unsmoothed elsewhere; 15-day storage everywhere since 2026-12-14.
+STORAGE_SMOOTH_DAYS = 15
+TRANSFER_SMOOTH_DAYS = STORAGE_SMOOTH_DAYS
 TRANSFER_USES = ('interbasin', 'intrabasin', 'transbasin')
 # before these reservoirs existed or first filled, storage change is 0 (not missing)
 FIRST_FILL = ('Mcphee Reservoir', 'Ridgway Reservoir', 'Lake Nighthorse')
@@ -114,14 +124,33 @@ NO_NATURAL_FLOW = {
 # Hydrology helpers (from workflow.py)
 # --------------------------------------------------------------------------
 def glover_unit_response(t_days, a_ft, T_sqft_day, S):
-    """Daily fraction of a recharge pulse returning to the stream at time t (Glover)."""
+    """Fraction of a recharge pulse returning to the stream on day t (Glover).
+
+    Day t's weight is the volume returned between t - 0.5 and t + 0.5 days (day 0: 0 to 0.5),
+    from the cumulative Glover return erfc(a / (2 sqrt(D t))), D = T/S. Until 2026-12-14 this
+    sampled the return-rate curve once per day: at short timescales (a^2 S/T of a few days or
+    less) most of the return falls between samples, and normalizing the kernel moved that water
+    into the long t^-1.5 tail. At production timescales (tens to hundreds of days) the two agree
+    closely."""
     t = np.asarray(t_days, dtype=float)
-    q = np.zeros_like(t)
-    valid = t > 0
     D = T_sqft_day / S
-    t_v = t[valid]
-    q[valid] = (a_ft / (2 * np.sqrt(np.pi * D * (t_v ** 3)))) * np.exp(-(a_ft ** 2) / (4 * D * t_v))
-    return q
+
+    def returned_by(x):   # cumulative fraction returned by time x (days)
+        x = np.maximum(np.asarray(x, dtype=float), 0.0)
+        out = np.zeros_like(x)
+        pos = x > 0
+        out[pos] = [math.erfc(v) for v in a_ft / (2 * np.sqrt(D * x[pos]))]
+        return out
+
+    return np.where(t >= 0, returned_by(t + 0.5) - returned_by(t - 0.5), 0.0)
+
+
+def lag_return_flow(rf_series, kernel):
+    """Return flow reaching the stream: SURFACE_RETURN_FRAC on the same day, the rest
+    convolved with the (normalized) Glover kernel."""
+    rf = np.asarray(rf_series, dtype=float)
+    return (SURFACE_RETURN_FRAC * rf
+            + (1 - SURFACE_RETURN_FRAC) * apply_glover_warmup(rf, kernel, warmup_years=3, cycle_days=365))
 
 
 def apply_glover_warmup(rf_series, kernel, warmup_years=3, cycle_days=365):
@@ -140,8 +169,8 @@ def recompute_irrigation(df, cu_old, cu_new, a_ft):
     Used by the app (user-adjusted parameters) on a timeseries/<gage>.parquet table. Needs only
     the app columns: irrigation_cfs (= -cu_old * diversion), Q_NAT_cfs, Q_CU_cfs and, where the
     basin has trigger reservoirs, storage_change_cfs. Same algebra as naturalize_gage:
-    Q_NAT2 = (Q_NAT - irrigation CU) + diversion - Glover-lagged return flow + storage change,
-    floored at 0. Returns a copy with irrigation_cfs, Q_CU_cfs, Q_NAT_cfs, Q_NAT2_cfs replaced.
+    Q_NAT2 = (Q_NAT - irrigation CU) + diversion - Glover-lagged return flow + storage change
+    (not floored at 0). Returns a copy with irrigation_cfs, Q_CU_cfs, Q_NAT_cfs, Q_NAT2_cfs replaced.
     Only valid for standard-method basins (not below reservoirs).
     """
     df = df.copy()
@@ -155,12 +184,12 @@ def recompute_irrigation(df, cu_old, cu_new, a_ft):
     if np.sum(kernel) > 0:
         kernel = kernel / np.sum(kernel)
     rf = (diversion * (1 - cu_new)).fillna(0).values
-    lagged = apply_glover_warmup(rf, kernel, warmup_years=3, cycle_days=365)
+    lagged = lag_return_flow(rf, kernel)
     df['irrigation_cfs'] = irr_new
     df['Q_CU_cfs'] = df['Q_CU_cfs'] - irr_old + irr_new
     df['Q_NAT_cfs'] = q_noag - irr_new
     dS = df['storage_change_cfs'] if 'storage_change_cfs' in df.columns else 0
-    df['Q_NAT2_cfs'] = (q_noag + diversion - lagged + dS).clip(lower=0)
+    df['Q_NAT2_cfs'] = q_noag + diversion - lagged + dS
     return df
 
 
@@ -206,7 +235,7 @@ def route_streamflow_muskingum_cfs(s_cfs, upstream_gage, downstream_gage, dm, a=
         n = len(inflow)
         outflow = np.zeros(n)
         if n > 0:
-            outflow[0] = max(inflow[0], 0.0)
+            outflow[0] = inflow[0]   # signed: natural flow may be negative (no floor since 2026-12-14)
 
         # v = a*Q**b expects Q in cms. workflow.py used the cfs mean (v ~4.2x too fast);
         # fixed 2026-12-08.
@@ -221,7 +250,7 @@ def route_streamflow_muskingum_cfs(s_cfs, upstream_gage, downstream_gage, dm, a=
                 C0 = (-2 * K * x + dt_sec) / denom
                 C1 = (2 * K * x + dt_sec) / denom
                 C2 = (2 * K * (1 - x) - dt_sec) / denom
-            outflow[i] = max(0.0, C0 * inflow[i] + C1 * inflow[i - 1] + C2 * outflow[i - 1])
+            outflow[i] = C0 * inflow[i] + C1 * inflow[i - 1] + C2 * outflow[i - 1]
         routed_hourly.loc[sub_series.index] = outflow * CMS_TO_CFS
 
     return routed_hourly.resample('D').mean().reindex(s_cfs.index)
@@ -294,9 +323,10 @@ def load_usbr_natural_flows():
 def load_storage():
     """Trigger reservoirs and their storage change.
 
-    Returns (sites, dS, has): sites = storage_reservoirs.csv as points (EPSG:5070); dS = daily
-    smoothed storage change (cfs, + = filling) per site name (storage.storage_change_cfs: QC,
-    gap fill, 30-day centered mean; NaN outside the record); has = water year x site, True when
+    Returns (sites, dS, has): sites = storage_reservoirs.csv as points (EPSG:5070) with swing_af
+    (storage.median_annual_swing); dS = daily storage change (cfs, + = filling) per site name
+    (storage.storage_change_cfs: QC, gap fill, daily difference; smoothed later in naturalize_gage;
+    NaN outside the record); has = water year x site, True when
     the site has storage change on >= STORAGE_YEAR_MIN_FRAC of the days, or the year is before a
     FIRST_FILL reservoir's record."""
     import geopandas as gpd
@@ -315,6 +345,8 @@ def load_storage():
                                    if r['name'] in raw.columns else pd.Series(dtype=float))
                        for _, r in sites.iterrows()})
     dS = dS.reindex(pd.date_range(C.START_DATE, C.end_date()))
+    sites['swing_af'] = [ST.median_annual_swing(raw[r['name']], r['capacity_af'], STORAGE_YEAR_MIN_FRAC)
+                         if r['name'] in raw.columns else np.nan for _, r in sites.iterrows()]
     wyi = dS.index.year + (dS.index.month >= 10)
     has = dS.notna().groupby(wyi).mean() >= STORAGE_YEAR_MIN_FRAC
     for n in FIRST_FILL:
@@ -433,6 +465,7 @@ def naturalize_gage(gage, inp, nat_store):
     sites = inp['storage_sites']
     res_names = sites[sites.within(bgeom)]['name'].tolist()
     capacity = sites.set_index('name')['capacity_af']
+    swing = sites.set_index('name')['swing_af'].fillna(capacity)
     rd['trigger_reservoirs'] = ';'.join(res_names)
     dS = inp['storage_dS'][res_names].reindex(df.index).fillna(0).sum(axis=1) if res_names else None
     smooth = lambda s: s.rolling(TRANSFER_SMOOTH_DAYS, center=True,
@@ -487,11 +520,11 @@ def naturalize_gage(gage, inp, nat_store):
                 if np.sum(kernel) > 0:
                     kernel = kernel / np.sum(kernel)
                 rf_series = df['irrigation_rf_cfs'].fillna(0).values
-                df['lagged_rf_cfs'] = apply_glover_warmup(rf_series, kernel, warmup_years=3, cycle_days=365)
+                df['lagged_rf_cfs'] = lag_return_flow(rf_series, kernel)
 
     # ---- trigger reservoirs: storage change and evaporation ----
     if res_names:
-        df['storage_change_cfs'] = smooth(dS).fillna(0) if rd['transfer_smoothing'] else dS
+        df['storage_change_cfs'] = smooth(dS).fillna(0)
 
     # natural flow before reservoir evaporation (weights for spreading it)
     q = df['Q_cfs'] - (df['Q_CU_cfs'] if 'Q_CU_cfs' in df.columns else 0)
@@ -539,10 +572,10 @@ def naturalize_gage(gage, inp, nat_store):
         df['Q_NAT2_cfs'] = df['Q_NAT_cfs']
     if res_names:
         df['Q_NAT2_cfs'] = df['Q_NAT2_cfs'] + df['storage_change_cfs']
-    # unclipped water balance: frac_in's outlet volume (the floor at 0 adds water where lagged return
-    # flow exceeds observed winter flow, e.g. Uncompahgre at Delta)
+    # Not floored at 0 (since 2026-12-14): negative values show where the terms don't balance (lagged
+    # return flow above winter flow, storage noise) instead of adding water. Both columns are kept
+    # for the outputs that read them; they are now equal.
     df['nat2_water_balance_unclipped_cfs'] = df['Q_NAT2_cfs']
-    df['Q_NAT2_cfs'] = df['Q_NAT2_cfs'].clip(lower=0)
     df['nat2_water_balance_cfs'] = df['Q_NAT2_cfs']
     df['nat_method'] = 'water_balance'
 
@@ -550,9 +583,11 @@ def naturalize_gage(gage, inp, nat_store):
     flow_af = df['Q_NAT2_cfs'].mean() * AF_PER_CFS_YEAR
     cap_pct = 100 * capacity[res_names].sum() / flow_af if flow_af > 0 else np.inf
     rd['storage_capacity_pct'] = cap_pct
+    swing_pct = 100 * swing[res_names].sum() / flow_af if flow_af > 0 else np.inf
+    rd['storage_swing_pct'] = swing_pct
     name = name_dict[gage].lower()
     routed = set()
-    if cap_pct >= STORAGE_MISSING_MAX_PCT or ('below' in name and 'reservoir' in name):
+    if swing_pct >= STORAGE_MISSING_MAX_PCT or ('below' in name and 'reservoir' in name):
         routed = reservoir_naturalize(gage, df, rd, basins.loc[[gage]], area, inp, nat_store)
 
     # ---- years with neither routing nor enough storage data -> NaN ----
@@ -563,7 +598,7 @@ def naturalize_gage(gage, inp, nat_store):
         if y in routed:
             continue
         miss = [n for n in res_names if not bool(has[n].get(y, False))]
-        if res_names and flow_af > 0 and 100 * capacity[miss].sum() / flow_af >= STORAGE_MISSING_MAX_PCT:
+        if res_names and flow_af > 0 and 100 * swing[miss].sum() / flow_af >= STORAGE_MISSING_MAX_PCT:
             nan_years.append(y)
     if nan_years:
         sel = np.isin(wyi, nan_years)
@@ -894,7 +929,7 @@ def main():
         for d in (C.TIMESERIES_DIR, C.NATURALIZED_FULL_DIR):
             d.mkdir(parents=True, exist_ok=True)
         params = {'flood_eff': FLOOD_EFF, 'sprinkler_eff': SPRINK_EFF, 'drip_eff': DRIP_EFF,
-                  'timescale_mult': args.timescale_mult, 'glover_T': GLOVER_T, 'glover_S': GLOVER_S}
+                  'timescale_mult': args.timescale_mult, 'glover_T': GLOVER_T, 'glover_S': GLOVER_S, 'surface_return_frac': SURFACE_RETURN_FRAC}
         (out / "run_params.json").write_text(json.dumps(params, indent=2))
         print(f"sensitivity run -> {out}: {params}")
     inp = load_inputs()

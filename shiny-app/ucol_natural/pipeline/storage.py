@@ -7,6 +7,12 @@ Sources (priority order when one reservoir is in several):
   utdwr  Utah Division of Water Rights river-commissioner records (dvrtview.exe daily comma data);
          stations found through the Division's SensorThings API (hydroserver.waterrights.utah.gov),
          which itself only holds data from 2026 on
+  wyseo  Wyoming State Engineer's Office WebPortal (seoflow.wyo.gov), BulkExport of a daily
+         'Total Storage' dataset, as diversions.fetch_wyseo does for discharge; no key. site_ids are
+         dataset identifiers ('<parameter>.<label>@<station>'), found with
+         POST /Data/Data_Location?location=<numeric id>. No catalog: the five Wyoming lakes
+         (New Fork, Viva Naughton, Boulder, Fremont, Willow; records from 2011-2019) were added to
+         storage_reservoirs.csv by hand on 2026-12-14, so --build-sites would drop them.
 
 Trigger reservoirs (naturalize.py) are every reservoir in spatial_data/storage_reservoirs.csv: inside
 the UCRB, a storage record after WY1980, and capacity > MIN_CAPACITY_AF. The table is built once:
@@ -18,11 +24,14 @@ and update_inputs.py --only storage re-downloads the records of the sites in it 
 
 QC (qc_storage), worked out in scripts/v3/cdss_storage_poc.py and applied to every source:
   capacity = capacity() (robust maximum, stored in the site table); NaN outside [0, 1.05 x capacity];
-  Hampel filter (NaN when > 5 robust SDs and > 2% of capacity from the 7-day centered median);
+  Hampel filter (NaN when > 5 robust SDs and > 2% of capacity from the HAMPEL_WINDOW-day centered
+  median, or > HAMPEL_CAP_FRAC of capacity from it whatever the SD; readings with < 3 neighbours in the
+  window are kept);
   NaN for water years stuck at 0; NaN for excursions that jump > 15% of capacity and back within
   60 days; CDSS partial days (< 75% of the year's usual number of readings) dropped at download.
-storage_change_cfs: QC'd storage, linear interpolation across gaps <= 60 days, 30-day centered
-rolling mean, daily difference in cfs (+ = filling).
+storage_change_cfs: QC'd storage, gap fill (FILL_WINTER_DAYS / FILL_SUMMER_DAYS), daily difference in
+cfs (+ = filling); naturalize.py applies a 15-day centered mean (STORAGE_SMOOTH_DAYS).
+median_annual_swing: median water-year max - min storage, naturalize.py's reservoir-size test.
 """
 import argparse
 import re
@@ -42,7 +51,7 @@ USBR_URL = "https://www.usbr.gov/uc/water/hydrodata/reservoir_data"
 CDSS_URL = "https://dwr.state.co.us/Rest/GET/api/v2"
 UT_STA_URL = "https://hydroserver.waterrights.utah.gov/api/sensorthings/v1.1"
 UT_DVRT_URL = "https://www.waterrights.utah.gov"
-SOURCES = ["usbr", "cdss", "utdwr"]          # priority order
+SOURCES = ["usbr", "cdss", "utdwr", "wyseo"]  # priority order
 CDSS_DIVISIONS = (4, 5, 6, 7)                # Colorado water divisions in the UCRB
 MIN_CAPACITY_AF = 1000
 CAPACITY_QUANTILE = 0.999                    # capacity of records without a 180-day water year
@@ -51,6 +60,13 @@ SMOOTH_DAYS = 1                              # centered mean of storage before d
 # gap fill, as for streamflow but looser in summer: storage changes slowly, and early USBR records
 # (before ~2004) have one or two readings a month; winter gaps cover CDSS telemetry shut off when ice
 # forms (Upper Blue: mid-November to late May)
+# Hampel window and threshold cap (2026-12-14; was 7 days, uncapped). A 7-day window of noisy winter
+# telemetry set its own threshold near the whole capacity (Yamcolo 2010: readings swinging
+# 6,000-9,000 af on a 9,844 af reservoir passed), and sparse winter readings had < 3 neighbours
+# and were never tested. The cap also removes some real short swings (Crystal's hydropower
+# re-regulation, Willow Creek pumping); the 15-day storage mean in naturalize.py makes that minor.
+HAMPEL_WINDOW = 31
+HAMPEL_CAP_FRAC = 0.05
 FILL_WINTER_DAYS = 200
 FILL_SUMMER_DAYS = 30
 TIMEOUT = 300
@@ -158,11 +174,26 @@ def fetch_utdwr(station_id):
     return pd.to_numeric(df.set_index("date")["value"], errors="coerce").loc[lambda s: s.index.notna()]
 
 
-FETCH = {"usbr": fetch_usbr, "cdss": fetch_cdss, "utdwr": fetch_utdwr}
+def fetch_wyseo(dataset):
+    """Daily mean storage (af) of one WY SEO dataset, e.g. 'Total Storage.Total Storage@0407NF01'."""
+    p = {"DateRange": "EntirePeriodOfRecord", "TimeZone": 0, "Calendar": "CALENDARYEAR", "Interval": "Daily",
+         "Step": 1, "ExportFormat": "csv", "TimeAligned": "True", "RoundData": "False",
+         "IncludeGradeCodes": "False", "IncludeApprovalLevels": "False", "IncludeInterpolationTypes": "False",
+         "Datasets[0].DatasetName": dataset, "Datasets[0].Calculation": "Aggregate"}
+    r = requests.get("https://seoflow.wyo.gov/Export/BulkExport", params=p, timeout=TIMEOUT)
+    r.raise_for_status()
+    df = pd.read_csv(StringIO(r.text), skiprows=4)
+    if df.shape[1] < 3 or "acre" not in df.columns[2].lower():
+        raise ValueError(f"no storage in acre-ft ({list(df.columns)[:3]})")
+    idx = pd.to_datetime(df.iloc[:, 0]).dt.tz_localize(None).dt.normalize()
+    return pd.Series(pd.to_numeric(df.iloc[:, 2], errors="coerce").values, index=idx)
+
+
+FETCH = {"usbr": fetch_usbr, "cdss": fetch_cdss, "utdwr": fetch_utdwr, "wyseo": fetch_wyseo}
 
 
 def raw_path(source, site_id):
-    return C.STORAGE_RAW_DIR / f"{source}_{site_id}.csv"
+    return C.STORAGE_RAW_DIR / f"{source}_{re.sub(r'[^A-Za-z0-9_.-]', '_', str(site_id))}.csv"
 
 
 def download(source, site_id, use_cache=False):
@@ -232,14 +263,27 @@ def qc_storage(s, cap=None):
     s = s.reindex(days)
     cap = capacity(s) if cap is None else cap
     t = s.where(s.between(0, 1.05 * cap))
-    med = t.rolling(7, center=True, min_periods=3).median()
-    mad = (t - med).abs().rolling(7, center=True, min_periods=3).median()
+    med = t.rolling(HAMPEL_WINDOW, center=True, min_periods=3).median()
+    mad = (t - med).abs().rolling(HAMPEL_WINDOW, center=True, min_periods=3).median()
     # readings with < 3 neighbours in the window (monthly / semi-monthly early USBR records) can't be
     # tested and are kept
-    t = t.where(med.isna() | ((t - med).abs() <= np.maximum(5 * 1.4826 * mad.fillna(0), 0.02 * cap)))
+    thr = np.minimum(np.maximum(5 * 1.4826 * mad.fillna(0), 0.02 * cap), HAMPEL_CAP_FRAC * cap)
+    t = t.where(med.isna() | ((t - med).abs() <= thr))
     stuck = t.groupby(wy(t.index)).transform(lambda x: x.notna().any() and (x.dropna() == 0).all())
     t = t.where(~stuck.astype(bool))
     return _drop_excursions(t, cap)
+
+
+def median_annual_swing(s, cap=None, min_frac=0.8):
+    """Median over water years (>= min_frac of days present) of max - min storage (af), from the
+    same QC'd, gap-filled storage as storage_change_cfs. NaN when no water year qualifies."""
+    t = qc_storage(s, cap)
+    t = C.fill_discharge_data(t.rename("s").to_frame(), ("s",), winter_max_days=FILL_WINTER_DAYS,
+                              summer_max_days=FILL_SUMMER_DAYS)["s"]
+    w = wy(t.index)
+    ok = t.notna().groupby(w).mean() >= min_frac
+    sw = (t.groupby(w).max() - t.groupby(w).min())[ok]
+    return float(sw.median()) if len(sw) else np.nan
 
 
 def storage_change_cfs(s, cap=None):

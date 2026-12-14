@@ -25,7 +25,12 @@ basins = gpd.read_parquet(SPATIAL_DIR / "all_UCOL_basins.parquet").to_crs(epsg=4
 dvrs = gpd.read_parquet(SPATIAL_DIR / "ucrb_diversion_master_table.parquet").to_crs(epsg=4326)
 # trigger reservoirs (storage record, > 1,000 af): the only reservoirs drawn
 _res = pd.read_csv(SPATIAL_DIR / "storage_reservoirs.csv")
-res_points = gpd.GeoDataFrame(_res[['name', 'source', 'capacity_af']],
+# storage record source, shown in the reservoir popup
+RES_SOURCES = {'usbr': 'USBR', 'cdss': 'Colorado DWR', 'utdwr': 'Utah Division of Water Rights',
+               'wyseo': 'Wyoming State Engineer'}
+_res['source'] = _res['source'].map(RES_SOURCES).fillna(_res['source'])
+_res['record_start'] = _res['record_start'].astype(str).str[:4]
+res_points = gpd.GeoDataFrame(_res[['name', 'source', 'capacity_af', 'record_start']],
                               geometry=gpd.points_from_xy(_res.lon, _res.lat), crs=4326)
 
 # make gage column
@@ -254,6 +259,8 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
                 cap = props.get("capacity_af")
                 point_name = props.get("name", "Unknown Location") + (
                     f" ({cap:,.0f} af)" if isinstance(cap, (int, float)) else "")
+                if props.get("source"):
+                    point_name += f"<br>storage: {props['source']}, from {props.get('record_start', '')}"
                 coords = feature.get("geometry", {}).get("coordinates", [])
 
                 if len(coords) < 2:
