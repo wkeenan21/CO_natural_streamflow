@@ -47,7 +47,7 @@ CDSS_DIVISIONS = (4, 5, 6, 7)                # Colorado water divisions in the U
 MIN_CAPACITY_AF = 1000
 CAPACITY_QUANTILE = 0.999                    # capacity of records without a 180-day water year
 MERGE_DIST_M = 10_000                        # same reservoir in two catalogs: shared name token + distance
-SMOOTH_DAYS = 30
+SMOOTH_DAYS = 1                              # centered mean of storage before differencing; 1 = none (was 30 until 2026-12-14)
 # gap fill, as for streamflow but looser in summer: storage changes slowly, and early USBR records
 # (before ~2004) have one or two readings a month; winter gaps cover CDSS telemetry shut off when ice
 # forms (Upper Blue: mid-November to late May)
@@ -243,15 +243,15 @@ def qc_storage(s, cap=None):
 
 
 def storage_change_cfs(s, cap=None):
-    """Smoothed daily storage change (cfs, + = filling): QC, gap fill (C.fill_discharge_data:
+    """Daily storage change (cfs, + = filling): QC, gap fill (C.fill_discharge_data:
     Oct-Apr gaps <= FILL_WINTER_DAYS, May-Sep gaps <= FILL_SUMMER_DAYS), SMOOTH_DAYS centered
-    mean, daily difference. NaN where there is no storage."""
+    mean when > 1, daily difference. NaN where there is no storage."""
     t = qc_storage(s, cap)
     t = C.fill_discharge_data(t.rename("s").to_frame(), ("s",), winter_max_days=FILL_WINTER_DAYS,
                               summer_max_days=FILL_SUMMER_DAYS)["s"]
-    sm = t.rolling(
-        SMOOTH_DAYS, center=True, min_periods=SMOOTH_DAYS // 2).mean()
-    return sm.diff() / 1.98347
+    if SMOOTH_DAYS > 1:
+        t = t.rolling(SMOOTH_DAYS, center=True, min_periods=SMOOTH_DAYS // 2).mean()
+    return t.diff() / 1.98347
 
 
 # --------------------------------------------------------------------------

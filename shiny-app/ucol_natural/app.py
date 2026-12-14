@@ -138,7 +138,7 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
             # style watersheds, diversions, reservoirs
             wshed_style={"color": "blue", "weight": 2, "fillColor": "lightblue", "fillOpacity": 0.25, 'interactive': False}
             diversion_legend_style = {"radius": 4, "fillOpacity": 0.5, "weight": 1, "color": 'gray', 'fillColor':'gray'}
-            res_c_style = {"radius": 6, "fillOpacity": 0.9, "weight": 1, "color": '#8a6d00', "fillColor": '#ffd400'}
+            res_c_style = {"radius": 4, "fillOpacity": 0.5, "weight": 1, "color": '#8a6d00', "fillColor": '#ffd400'}
 
             m = L.Map(center=(center_lat, center_lon), zoom=6, scroll_wheel_zoom=True, layers=[osm_layer, gages_layer, ucol_layer])
 
@@ -559,6 +559,7 @@ METHOD_LABELS = {
     'standard': 'Observed flow + consumptive use, with lagged irrigation return flows',
     'below_reservoir': 'Below a reservoir: sum of routed natural inflows, scaled to the basin',
     'reservoir_short_record': 'Reservoir basin with under 10 years of record: not estimated',
+    'not_estimated': 'Not estimated: unrecorded transfers into this basin make the natural flow unreliable',
 }
 
 
@@ -590,7 +591,7 @@ with ui.card(fill=False):
         else:
             dist_note = "no irrigated land mapped; basin median used"
         cu_note = "share of diverted water consumed by crops; the rest returns to the stream"
-        if b['method'] != 'standard':
+        if b['method'] == 'below_reservoir':
             # below reservoirs the estimate comes from the inflow basins and their own parameters
             unused = " (not used here: the estimate comes from the inflow basins)"
             dist_note += unused

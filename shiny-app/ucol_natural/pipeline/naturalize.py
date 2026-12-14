@@ -86,6 +86,13 @@ FRAC_IN_MIN = 0.75
 STORAGE_MISSING_MAX_PCT = 10.0
 # a reservoir has storage in a water year when >= this share of its days have a storage change
 STORAGE_YEAR_MIN_FRAC = 0.8
+# storage change is a plain daily difference (storage.SMOOTH_DAYS = 1). In a basin with both a
+# non-zero trigger-reservoir storage change and a non-zero export/import (siteUse below), the
+# storage change and those diversion records are both smoothed with a TRANSFER_SMOOTH_DAYS centered
+# mean, so reservoir releases cancel against the operator-set transfer records they feed
+# (2026-12-14; was a 30-day mean of storage everywhere, diversions unsmoothed).
+TRANSFER_SMOOTH_DAYS = 15
+TRANSFER_USES = ('interbasin', 'intrabasin', 'transbasin')
 # before these reservoirs existed or first filled, storage change is 0 (not missing)
 FIRST_FILL = ('Mcphee Reservoir', 'Ridgway Reservoir', 'Lake Nighthorse')
 AF_PER_CFS_DAY = 1.98347
@@ -93,6 +100,14 @@ AF_PER_CFS_YEAR = 724.0
 
 # basins dropped from the analysis ("chipmunk outlet thing" etc.)
 EXCLUDED_BASINS = ['09014050', '09060799', '09019000']
+# gages kept (observed flow, CU columns) but given no natural flow (Q_NAT*, Q_NAT2 all NaN, method
+# 'none') and never used as routing inflows, so basins downstream fall back to the water balance
+NO_NATURAL_FLOW = {
+    # below Shadow Mountain: Adams Tunnel (div_0078) is added back in full, but most of it is Lake
+    # Granby water lifted by the Farr Pumping Plant, which has no CDSS record. Winter "natural"
+    # flow came out 250-575 cfs and frac_in at Granby (09019500) 1.17 from 58% of its area.
+    '09015000': 'Adams Tunnel export fed by unrecorded Farr Pumping Plant imports from Lake Granby',
+}
 
 
 # --------------------------------------------------------------------------
@@ -413,6 +428,17 @@ def naturalize_gage(gage, inp, nat_store):
     target_diversions = joined[joined['gage'] == gage]['siteID'].unique()
     target_evaps = evap_joined[evap_joined['gage'] == gage]['RES_NAME'].unique()
 
+    # trigger reservoirs (needed before the diversions for the transfer smoothing rule)
+    bgeom = basins.loc[gage, 'geometry']
+    sites = inp['storage_sites']
+    res_names = sites[sites.within(bgeom)]['name'].tolist()
+    capacity = sites.set_index('name')['capacity_af']
+    rd['trigger_reservoirs'] = ';'.join(res_names)
+    dS = inp['storage_dS'][res_names].reindex(df.index).fillna(0).sum(axis=1) if res_names else None
+    smooth = lambda s: s.rolling(TRANSFER_SMOOTH_DAYS, center=True,
+                                 min_periods=TRANSFER_SMOOTH_DAYS // 2 + 1).mean()
+    rd['transfer_smoothing'] = False
+
     # ---- diversions -> consumptive use ----
     if len(target_diversions) > 0:
         # drop diversions with BOTH intrabasin and transbasin points in this basin (they cancel)
@@ -430,6 +456,11 @@ def naturalize_gage(gage, inp, nat_store):
 
         if valid_cols:
             subset_dvrs = dvrsFlow[valid_cols].copy()
+            transfer_cols = [c for c in valid_cols if c.lower().endswith(TRANSFER_USES)
+                             and subset_dvrs[c].loc[df.index[0]:df.index[-1]].abs().sum() > 0]
+            if transfer_cols and dS is not None and dS.abs().sum() > 0:
+                subset_dvrs[transfer_cols] = subset_dvrs[transfer_cols].apply(smooth)
+                rd['transfer_smoothing'] = True
             cu_cols = []
             for col in valid_cols:
                 multiplier = 0
@@ -459,13 +490,8 @@ def naturalize_gage(gage, inp, nat_store):
                 df['lagged_rf_cfs'] = apply_glover_warmup(rf_series, kernel, warmup_years=3, cycle_days=365)
 
     # ---- trigger reservoirs: storage change and evaporation ----
-    bgeom = basins.loc[gage, 'geometry']
-    sites = inp['storage_sites']
-    res_names = sites[sites.within(bgeom)]['name'].tolist()
-    capacity = sites.set_index('name')['capacity_af']
-    rd['trigger_reservoirs'] = ';'.join(res_names)
     if res_names:
-        df['storage_change_cfs'] = inp['storage_dS'][res_names].reindex(df.index).fillna(0).sum(axis=1)
+        df['storage_change_cfs'] = smooth(dS).fillna(0) if rd['transfer_smoothing'] else dS
 
     # natural flow before reservoir evaporation (weights for spreading it)
     q = df['Q_cfs'] - (df['Q_CU_cfs'] if 'Q_CU_cfs' in df.columns else 0)
@@ -544,6 +570,12 @@ def naturalize_gage(gage, inp, nat_store):
         df.loc[sel, 'Q_NAT2_cfs'] = np.nan
         df.loc[sel, 'nat_method'] = 'none'
         print(f'  {gage}: {len(nan_years)} water years without enough storage data -> NaN')
+    if gage in NO_NATURAL_FLOW:
+        print(f'  {gage}: no natural flow ({NO_NATURAL_FLOW[gage]})')
+        nat_cols = [c for c in df.columns if c.startswith(('Q_NAT_', 'Q_NAT2_', 'nat2_'))
+                    and c != 'Q_NATUSBR_cfs']
+        df[nat_cols] = np.nan
+        rd['no_natural_flow'] = NO_NATURAL_FLOW[gage]
     df.loc[df['Q_NAT2_cfs'].isna(), 'nat_method'] = 'none'
     full = df.groupby(wyi)['nat_method'].agg(lambda m: m.mode().iloc[0])
     rd['wy_routing'] = int((full == 'routing').sum())
@@ -816,6 +848,8 @@ def basin_info_row(rd, area_km2):
     water balance; see nat_results.csv wy_routing / wy_water_balance).
     """
     method = 'below_reservoir' if rd.get('below_res') else 'standard'
+    if rd.get('no_natural_flow'):
+        method = 'not_estimated'
     years = defaultdict(list)
     for key, val in rd.items():
         if (key.endswith('_inflows') and key[:4].isdigit() and isinstance(val, list)
@@ -883,7 +917,8 @@ def main():
             skipped.append(gage)
             continue
         df, rd = naturalize_gage(gage, inp, nat_store)
-        nat_store[gage] = df['Q_NAT2_cfs']
+        if gage not in NO_NATURAL_FLOW:  # not offered as a routing inflow downstream
+            nat_store[gage] = df['Q_NAT2_cfs']
         summary_rows, yearly_rows = rd.pop('_validation', ([], []))
         gage_frac_rows = rd.pop('_frac_in', [])
         if gage in wanted:

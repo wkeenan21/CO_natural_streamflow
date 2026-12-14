@@ -66,7 +66,8 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
   and > 2% cap; readings with < 3 neighbours are kept, early USBR records are monthly),
   water years stuck at 0, excursions > 15% cap that reverse within 60 days, CDSS partial days.
   `storage_change_cfs`: gap fill with `C.fill_discharge_data` at 200 days Oct-Apr / 30 days
-  May-Sep (CDSS telemetry is off in winter), 30-day centered mean, daily difference.
+  May-Sep (CDSS telemetry is off in winter), daily difference. No smoothing (`SMOOTH_DAYS = 1`;
+  was a 30-day centered mean until 2026-12-14): naturalize.py smooths only where transfers need it.
 - `diversions.py`: per-source fetchers plus the USGS filter (`divfilter`) and gap fill
   (`fill_missing_diversion_records`). It is tested against the original USGS functions and
   matches to rounding error.
@@ -74,8 +75,19 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
   processed smallest to largest; final `Q_NAT2_cfs` is kept in memory (`nat_store`) for
   reservoir basins downstream. Two methods (2026-12-11), chosen per water year:
   - **Water balance** (every basin): Q_NAT2 = standard method (CU added back, irrigation diversion
-    removed, Glover-lagged return flow) + `storage_change_cfs` (sum of the smoothed storage change
+    removed, Glover-lagged return flow) + `storage_change_cfs` (sum of the daily storage change
     of the trigger reservoirs in the basin, 0 where a record is missing), floored at 0.
+    **Transfer smoothing rule (2026-12-14):** when a basin has both non-zero trigger storage change
+    and a non-zero interbasin/intrabasin/transbasin diversion (`TRANSFER_USES`), the storage change
+    and those diversion records get a 15-day centered mean (`TRANSFER_SMOOTH_DAYS`); otherwise
+    nothing is smoothed (`transfer_smoothing` in nat_results.csv). Why: operator-set transfer records
+    (pumping, tunnels) are blocky and only cancel the reservoir releases that feed them at a common
+    timescale (Willow Creek, Homestake, Upper Blue); a 30-day storage mean everywhere spread
+    drawdowns weeks ahead of the transfer blocks. Tested 2026-12-14 and not adopted: a QC that
+    removed storage steps > 10x the local change not corroborated by outflow within 5 days
+    (removed ~2,000 days, including real releases where recent diversions are monthly-filled).
+    `plot_water_balance.py --gages ...` plots every water-balance term per gage
+    (`pipeline/data/plots/water_balance_terms.pdf`; `--data-dir` for an `--out-dir` run).
     Trigger reservoirs = `storage_reservoirs.csv` points inside the basin. DRI evaporation is used
     only in basins with a trigger reservoir: each water year's total is spread over its days in
     proportion to the day's share of that year's natural flow (`evap_cfs`; the DRI daily values
@@ -100,6 +112,13 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
   counts in nat_results.csv (`wy_routing`, `wy_water_balance`, `wy_nan_storage`,
   `storage_capacity_pct`, `trigger_reservoirs`). Per basin-year frac_in (with
   `frac_in_no_storage`) in `pipeline/data/frac_in.csv`.
+  - `NO_NATURAL_FLOW` (2026-12-14): gages processed (observed flow kept) but with all natural-flow
+    columns NaN, method `not_estimated` in basin_info, and never used as routing inflows.
+    Currently 09015000 (below Shadow Mountain): Adams Tunnel is added back in full but is mostly
+    Lake Granby water lifted by the Farr Pumping Plant (no CDSS record), which gave blocky winter
+    natural flow of 250-575 cfs and frac_in 1.17 at Granby. Granby (09019500) now uses the water
+    balance (summer only: its observed record is mostly May-Sep); Windy Gap routing fell from
+    15 to 6 water years. Mainstem downstream changed < 0.5%.
   Outputs: `timeseries/<gage>.parquet` (app columns), `timeseries/basin_info.csv` (app basin
   panel: method, CU factor, Glover distance, inflow gages as `gage:wy1-wy2:n;...`),
   `pipeline/data/naturalized_full/`, `pipeline/data/nat_results.csv`,
