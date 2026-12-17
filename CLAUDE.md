@@ -14,8 +14,11 @@ outputs are reused as static inputs. Only data that changes over time is automat
 - **`shiny-app/ucol_natural/`**: the app and its data pipeline. **New work goes here.**
   - `app.py`: Shiny for Python (Express) app. ipyleaflet map (UCOL, gages, basins, diversions,
     reservoirs) and a Plotly hydrograph: observed (`Q_unfilled_*`), estimated natural
-    (`Q_NAT2_*`), USBR natural (`Q_NATUSBR_*`), stacked consumptive use; CSV download.
-    A "Basin details" card below both panels reads `timeseries/basin_info.csv`.
+    (`Q_NAT2_*`), reservoir storage change in black on water-balance days (`storage_change_cfs`,
+    `nat_method`; USBR natural flow is no longer drawn, 2026-12-15), stacked consumptive use; CSV download.
+    A "Basin details" card below both panels reads `timeseries/basin_info.csv`: method "Water balance"
+    or "Upstream natural flow, routed and scaled" (with water-year counts when a basin uses both,
+    `wy_routing` / `wy_water_balance`); irrigation efficiency and distance only where irrigation is diverted.
     Standard-method basins with irrigation have "Adjust Parameters": users set the irrigation CU
     factor (labeled "irrigation efficiency" in the app; same value) and irrigated-land-to-stream distance, and "Recompute Natural Flow" reruns the
     irrigation step (`naturalize.recompute_irrigation`, same formula as the pipeline; reproduces
@@ -65,15 +68,110 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
   across sources by name token + < 10 km (priority USBR > CDSS > Utah; reviewed overrides in
   `MERGE_SAME` / `MERGE_DIFFERENT`), location = member point nearest an NHD reservoir polygon,
   kept when capacity > 1,000 af. Capacity = largest water-year 95th percentile <= 2x their
-  median (raw maxima are spiky). QC (`qc_storage`): outside [0, 1.05 cap], Hampel (31-day window,
-  `HAMPEL_WINDOW`; NaN when > 5 MAD and > 2% cap from the median, or > 5% cap (`HAMPEL_CAP_FRAC`)
-  whatever the MAD; was 7-day, uncapped, until 2026-12-14, which let Yamcolo's noisy 2010 winter
-  telemetry through and gave -67 cfs natural flow at Yampa above Stagecoach; the cap also trims real
-  short swings at Crystal and Willow Creek; readings with < 3 neighbours are kept, early USBR records are monthly),
-  water years stuck at 0, excursions > 15% cap that reverse within 60 days, CDSS partial days.
-  `storage_change_cfs`: gap fill with `C.fill_discharge_data` at 200 days Oct-Apr / 30 days
-  May-Sep (CDSS telemetry is off in winter), daily difference (`SMOOTH_DAYS = 1`; naturalize.py smooths). `median_annual_swing`: median
-  water-year max - min storage (water years >= 80% present), naturalize.py's reservoir-size test.
+  median (raw maxima are spiky). **QC (`qc_storage`, reworked 2026-12-15):** CDSS partial days
+  (dropped at download); outside [0, 1.05 cap]; water years stuck at 0; zero dropouts (runs of exact
+  0 entered straight from > 10% cap, e.g. Williams Fork May-Sep 2010); **USBR sites use USBR's
+  published delta storage** (HydroData datatype 47, `C.STORAGE_DS_PATH`, `apply_delta_storage`) for
+  the day-to-day change where it exists: it equals the storage difference except at level shifts
+  USBR removed (Navajo 2021-10-01: storage -47,500 af, delta storage -519 af); 34 of 42 USBR
+  reservoirs have it (not the C-BT / east-slope 100xxx ids: Dillon, Green Mountain, Ruedi, Williams
+  Fork, Homestake, Shadow Mountain, Willow Creek); **excursions** (`drop_excursions`): a jump between
+  readings, measured from the local rate (31-reading centered median jump), beyond the 97.5th
+  percentile of the site's own jumps (`EXC_QUANTILE`; 0.99 missed Upper Blue's spikes, 0.95 removed
+  real Yamcolo wiggles), that returns (opposite, 0.5-2x) within 60 days with storage held at the
+  offset in between (plateau test, from the day the step completes); consecutive same-sign jumps
+  merged; two passes; **level shifts** (`remove_level_shifts`): a one-day step with no return,
+  > 10x that threshold and > 10% cap, taken out by shifting later storage (70 at 33 reservoirs, e.g.
+  Strawberry 1985-05-17 +318,926 af where the pools joined, Big Sandy 2001, Rifle Gap 2001-02).
+  **Dropped 2026-12-15:** the Hampel filter (31-day median, 5 MAD / 2-5% cap): it missed multi-day
+  bumps (they raise their own threshold; Yamcolo Jan 2024), deleted real fast drawdowns next to gaps
+  (its window turns one-sided; Upper Blue emptying 782 -> 0 af in Oct-Nov 2023) and trimmed real short
+  swings; and capacity-based excursions (> 15% cap), which missed most spikes.
+  `storage.storage_change_cfs`: QC'd storage, **every gap inside the record linearly interpolated**, daily
+  difference, no smoothing. **Strict excursions (2026-12-17, Will):** `EXC_QUANTILE` 0.95, `EXC_MAX_DAYS`
+  15 (removes the Yamcolo winter excursions above Stagecoach; 3 left some; 90 removed 63,616
+  reservoir-days, much of it plausibly real; 15 removes 23,457),
+  return 1/3-3x (`EXC_RETURN_RATIO`), plateau 0.33-2x on 70% (`EXC_PLATEAU`); level shifts keep 0.975
+  (`LEVEL_SHIFT_QUANTILE`). Most removed: Crystal 1,129, Morrow Point 735, Currant Creek 696.
+  Level shifts now skip a step that comes back by half within `EXC_MAX_DAYS` or undoes one in the
+  `EXC_MAX_DAYS` before it (left to the excursion test; shifting one side of a spike left a permanent
+  offset, Yamcolo 2020-03), and blank (not shift) a step that comes back within
+  `LEVEL_RETURN_READINGS` (5) readings across a gap (a dropout before a gap: shifting it kept the
+  recovery as a fake gain, Yamcolo WY2002 / WY2010 ramps of ~50 cfs).
+  **Order changed 2026-12-17: level shifts are removed before excursions**, so the excursion test only
+  blanks days, which are interpolated: the net storage change is unchanged at every reservoir (checked;
+  with excursions first, blanking changed which level shifts were found and left one side of paired
+  steps). **USBR delta storage values > `DS_MAX_CAP_FRAC` (0.25) x capacity in a day are ignored**
+  (errors on days without storage: Crawford 2009-01 +1,118,475 and +16,067,428 af; Fruitgrowers, Rifle
+  Gap, Jackson Gulch). **Hand-made bad periods (`storage.BAD_PERIODS`, 2026-12-17, Will)** are blanked
+  before any other QC: Cascade Reservoir (Electra Lake) 2015-11-13..2019-02-08 (record returns from a gap
+  17,188 af lower, flat ~4,300-4,900 af with no spring fill 2016-18, jumps back +12,759 af in two February
+  days; no release seen at the Animas: Durango - Tall Timber 75 cfs vs 77 median; the level-shift test
+  only sees consecutive-day steps, so the drop across the gap gave Animas at Durango Q_NAT2 down to
+  -128 cfs on 22 days); Steamboat Lake 2020-10-07..2021-05-22 (22,196 -> 14,655 af across a 17-day gap,
+  +7,795 af back on 2021-05-22/23, which the level-shift test removed; Elk nr Milner stayed 76-84 cfs).
+  **Hand-made known level shifts (`storage.KNOWN_LEVEL_SHIFTS`, 2026-12-17, Will):**
+  steps across gaps (the level-shift test only sees consecutive days); the step, less the local rate over the
+  gap, is taken out of every earlier reading so current values stay. New Fork Lake 2013-11-19 (13,105 af on
+  11-15 -> 6,819 af after a 3-day gap; New Fork River nr Big Piney stayed 310-365 cfs, a release would add
+  ~790 cfs; Green River nr La Barge Q_NAT2 went to -260 cfs). A general test over 2-7 day gaps would flag
+  35 steps at 19 reservoirs, some likely errors (Williams Fork +78,388 af 2018-05-16, Homestake +42,659 af
+  2008-08-26, Joes Valley -47,952/+46,962 af 1984-09) and some likely real (Paonia May fills 1983-85):
+  not adopted, candidates for this list. Known, not changed: level-shift removal still drives QC'd storage below 0 or
+  above 1.1x capacity at ~18 reservoirs (Big Sand Wash -8,144 af, Crawford, Silver Jack; Homestake to
+  90,515 af from its 2008 zero dropouts, Rifle Gap sustained 2000-02 steps); storage change is
+  unaffected by an offset but some removed steps may be real.
+  **Routed to each gage (2026-12-17, Will; `naturalize.ROUTE_STORAGE`, `route_storage_change`):** each
+  trigger reservoir's storage change is Muskingum-routed (hourly, x = 0.2) over its NHD flow path to the
+  gage (`spatial_data/reservoir_gage_dist.csv`, `nhd_dist_matrix.py --reservoirs`; 12 reservoirs whose
+  centerline piece drains nowhere, e.g. off-channel ones and Navajo/McPhee/Taylor Park, snap to the
+  nearest flowline that reaches their basin gage). Two K = L / v (v = 0.5 Q^0.4, cms): days whose 7-day
+  mean observed flow at the gage is >= its median use the mean flow of those days, the rest the mean of
+  the low-flow days; reach storage is kept when K switches (volume conserving). Reservoirs
+  < `DS_ROUTE_MIN_KM` (5 km) from the gage are not routed (Willow Creek below Willow Creek Reservoir).
+  **Noise smoothing (`smooth_small_changes`, 2026-12-17, Will), mass-conserving:** a quiet day is one
+  whose storage change is within 5% of the reservoir's 0.95 quantile of |dS| of its own 7-day centered
+  mean (noise around a trend, not around 0: winter dS is a steady drawdown / fill, Granby -500 cfs,
+  Ruedi -30, Vallecito +50-130, so a |dS| < 5% trigger missed nearly all January days). Each quiet day
+  not yet in a block starts one (the run of quiet consecutive days within +-3 days), set to its mean;
+  blocks never merge (<= 7 days; merged blocks chained to 100-5,100 days) and stop at days off their
+  trend, so release changes are kept. Volume unchanged exactly. Winter mean |day-to-day change|:
+  Ruedi 8.5 -> 4.1 cfs, Granby 78 -> 55, Vallecito 25 -> 18, median reservoir 4.8 -> 4.0; summer
+  12.3 -> 12.1. Shadow Mountain unchanged (its threshold is 3 cfs and its +-25-125 cfs spikes are all
+  off-trend). Tried first and not adopted: |dS| < 5% replaced by the mean of nearby small days (not
+  mass-conserving, up to 1,121 af); merged blocks; spreading each small day over +-3 days (no effect).
+  Test figure: session scratchpad `trend_ds_winter.png`.
+  Production (2026-12-17): negative days 31,535 -> 31,494 (106 gages), means within -0.02..+0.05%;
+  winter |day-to-day change| of Q_NAT2: Fryingpan nr Ruedi 7.3 -> 3.8 cfs, Colorado nr Granby 52 -> 41,
+  Los Pinos at La Boca 22.8 -> 21.5. Pre-change outputs in `prod_before_trend/`. 711 pairs, median K
+  1.6 d low / 1.0 d high (ratio ~1.7: v ~ Q^0.4 damps the flow difference). `storage_change_cfs` is
+  the routed sum, `storage_change_raw_cfs` the same-day sum, `storage_routing` in nat_results.csv
+  (reservoir:km:K low/high). Coverage (water years >= 80% present, `storage_present`, used by the
+  NaN-year rule and `median_annual_swing`) still counts gaps only up to 200 days Oct-Apr / 30 days
+  May-Sep (CDSS telemetry is off in winter), so long gaps still mark years missing.
+  `median_annual_swing`: median water-year max - min storage, naturalize.py's reservoir-size test.
+  Tests behind these choices (Navajo, Upper Blue, Yamcolo, 2026-12-15): `plots/QC/`.
+  **Temporarily off (2026-12-16, Will, to troubleshoot with the actual dS in the app):** the
+  excursion test (`storage.DROP_EXCURSIONS = False`; back on, strict, 2026-12-17) and the negative-day block smoothing of storage
+  change and paired transfers (`naturalize.NEG_SMOOTHING = False`). Range, stuck-zero, zero-dropout,
+  USBR delta storage, level shifts, linear interpolation and the fixed 7-day mean of the four
+  `SMOOTH_DIVERSIONS` still run. Outputs from that setting: negative days 28,518 -> 33,502; Strawberry at Pinnacles 3,115 -> 5,194,
+  Homestake Creek at Gold Park mean +9%. **Production since 2026-12-17:** strict 3-day excursions (level
+  shifts first) + routed storage change: negative days (Q_NAT2 < 0, `plot_negative_flow.py`) 33,835 ->
+  32,115 at 111 gages (was 114); means -0.8..+0.8%; day-to-day roughness Strawberry at Pinnacles
+  164 -> 78 cfs, Price at Woodside 58 -> 34; negative days Price at Woodside 2,323 -> 1,903, La Boca
+  631 -> 544, Bedrock 640 -> 556. Pre-change outputs in the session scratchpad (`prod_before_dsroute/`).
+  Then (promoted 2026-12-17) 15-day excursions, the level-shift exceptions, no routing < 5 km and the
+  small-change smoothing: 31,535 negative days at 106 gages; Yampa above Stagecoach 90 -> 41.
+  Pre-change outputs in `prod_before_dsroute2/`. **K / x calibration tested at Price at Woodside
+  (Scofield, 196 km) and not adopted:** release events (7-day release change > 90th percentile, 124
+  events; 56 outside Apr-Jun) give correlations < 0.14 between routed release and high-passed Woodside
+  flow at any K 0.25-20 d / x 0-0.49, ~0 on validation years (the Price valley ditches take most
+  releases); the pure-lag correlation peaks at ~6 days, near the low-flow K (6.7 d). Doubling both K
+  cuts negative days 1,659 -> 1,525 (x 0.4) but raises negative volume 3,937 -> 4,855 af/yr: the Jul-Oct
+  negatives there are a volume imbalance (release vs recorded diversions), not timing.
+  Routing dS to the gage tested at 09127000 (30 km) and 09224700 (~200 km, WY2013-18): neither
+  reduced negative days (`plots/QC/routed_dS_*.pdf`).
   **Wyoming lakes (2026-12-14, hand-added rows, not from `--build-sites`, which would drop them):**
   New Fork Lake, Viva Naughton, Boulder, Fremont and Willow lakes (WY SEO; records start 2011-11,
   2012-10, 2016-04, 2018-10, 2019-09). Points are the WY SEO stations (= NID dams within ~200 m);
@@ -81,6 +179,16 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
   are NaN before the records start where the lakes swing >= 5% of flow (New Fork nr Big Piney,
   Blacks Fork nr Little America). No other WY/NM source found: NRCS AWDB has High Savery (monthly)
   and Viva Naughton (daily 2013-17 only); NM reservoirs besides Navajo are off-channel or small BIA.
+- **Unreported diversion days = unknown natural flow (2026-12-17, Will; `naturalize.GAP_MISSING_DIVERSIONS`,
+  `load_diversion_gap_days`):** for the listed records, days with no value in the raw download (WY1980 to today)
+  make Q_NAT / Q_NAT2 NaN in every basin holding the site (`diversion_gap_days` in nat_results.csv), instead of
+  the gap fill's 0. Adams Tunnel (div_0078, 859 days): 2002-11-01..2003-10-31, 1987-09-13..10-12, Mar-Apr 1990,
+  Nov 2019, after 2025-10-31. Read as 0 it gave Granby / Windy Gap Q_NAT2 down to -455 cfs for 135 days in
+  Nov 2002 - Mar 2003 (Granby drew down ~90,000 af), and Nov 2025 - Jan 2026, through Kremmling and Dotsero.
+  Reported zeros (Dec 2006, Nov 1990) are kept. Found with the negative-event search (session scratchpad
+  `neg_events.py` / `neg_events2.py`; tables `pipeline/data/plots/negative_events*.csv`,
+  `negative_volume_by_gage.csv`: events in months where the gage goes negative in <= 25% of years, >= 3 days,
+  >= 50 af; 128 of 279 had a diversion record far below its usual level).
 - `diversions.py`: per-source fetchers plus the USGS filter (`divfilter`) and gap fill
   (`fill_missing_diversion_records`). It is tested against the original USGS functions and
   matches to rounding error.
@@ -93,24 +201,50 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
     2026-12-14** (it was): Q_NAT2 can be negative where the terms don't balance (lagged return flow
     above winter flow, storage noise), and Muskingum routing of inflows is signed too (no clip).
     `nat2_water_balance_cfs` and `nat2_water_balance_unclipped_cfs` are now equal.
-    **Smoothing (2026-12-14):** storage change always gets a 15-day centered mean
-    (`STORAGE_SMOOTH_DAYS`; daily readings are noisy and one-day swings made negative winter natural
-    flow, e.g. Yamcolo at Yampa above Stagecoach). When a basin also has a non-zero
-    interbasin/intrabasin/transbasin diversion (`TRANSFER_USES`), those records get the same mean
-    (`transfer_smoothing` in nat_results.csv). Routing dam releases to the gage (NHD distance +
-    signed Muskingum) was tested at 09237450 and only smoothed (travel ~1 day); not adopted. Why
-    smooth transfers: operator-set transfer records
-    (pumping, tunnels) are blocky and only cancel the reservoir releases that feed them at a common
-    timescale (Willow Creek, Homestake, Upper Blue); a 30-day storage mean everywhere spread
-    drawdowns weeks ahead of the transfer blocks. Tested 2026-12-14 and not adopted: a QC that
+    **Storage-change smoothing (2026-12-15):** storage change is used daily and unsmoothed, except at
+    each reservoir's **nearest downstream gage** (smallest basin containing it among gages with flow,
+    not `NO_NATURAL_FLOW`; `storage_qc_gages`): where the water balance there is <= 0, each run of
+    such days starts a block to `NEG_SMOOTH_DAYS` (7) - 1 days after its end (overlapping blocks
+    merge) and that reservoir's storage change is set to the block mean, so its volume is unchanged
+    (`negative_blocks`, `block_mean`). The smoothed series is stored back and every larger basin uses
+    it as is (QC once per reservoir, not per gage). Raw sum in `storage_change_raw_cfs`;
+    `storage_qc_reservoirs`, `storage_neg_days_smoothed`, `storage_days_changed`,
+    `neg_days_after_smoothing` in nat_results.csv. Transfers no longer get a blanket mean; those taken
+    out of a trigger reservoir are block-smoothed with it on the same days (manual change 9).
+    First run: 29,442 negative days at 57 QC gages smoothed (56,072 days changed), 24,700 still <= 0
+    (long deficits: the 7-day block only fixes short spikes); vs the 15-day-mean run: means within
+    -3.9..+1.4% (median 0), USBR monthly KGE unchanged (max |change| 0.02), negative days 29,457 ->
+    31,056, negative volume 140,685 -> 212,195 af/yr, day-to-day roughness > 1.5x at 34 gages
+    (positive-day storage noise now passes: Taylor Park, Scofield, Granby / Windy Gap where Adams
+    Tunnel and Windy Gap pumping are unsmoothed; Vallecito noise gives new negatives at Los Pinos at La
+    Boca and, routed, at San Juan at Bloomfield / Bolack 2019-25).
+    History: 30-day storage mean everywhere until 2026-12-14; then 15-day storage + transfers in
+    transfer basins; then 15-day storage everywhere with transfers alike (blocky operator-set
+    transfer records only cancel the releases feeding them at a common timescale). Tested and not
+    adopted: routing dam releases to the gage (09237450, 09368000: travel ~1 day at Shiprock from
+    measured releases; calibrating K on storage change only measures noise smoothing); a QC that
     removed storage steps > 10x the local change not corroborated by outflow within 5 days
-    (removed ~2,000 days, including real releases where recent diversions are monthly-filled).
+    (2026-12-14, removed ~2,000 days, including real releases).
     `plot_water_balance.py --gages ...` plots every water-balance term per gage
     (`pipeline/data/plots/water_balance_terms.pdf`; `--data-dir` for an `--out-dir` run).
-    Trigger reservoirs = `storage_reservoirs.csv` points inside the basin. DRI evaporation is used
-    only in basins with a trigger reservoir: each water year's total is spread over its days in
-    proportion to the day's share of that year's natural flow (`evap_cfs`; the DRI daily values
-    stay in `evap_<name>` in naturalized_full). Basins without triggers have no evap term.
+    Trigger reservoirs = `storage_reservoirs.csv` points inside the basin. **DRI evaporation is part of
+    storage change since 2026-12-17 (Will, `naturalize.EVAP_IN_STORAGE`, `load_storage_evap`)**: each DRI
+    reservoir's daily evaporation (cfs) is added to its nearest trigger reservoir's storage change (all 38
+    match by name) after the noise smoothing and before routing, so a drawdown that is only evaporation
+    nets to ~0 and evaporation is routed with the reservoir. `storage_change_cfs` includes it; same-day
+    sum in `evap_in_storage_cfs`, reservoirs in `evap_reservoirs` (nat_results.csv); no `evap_cfs` (the
+    app's evaporation band is gone). Triggers without DRI data (Granby, Dillon, Williams Fork, Cascade...)
+    have no evaporation. Was: each water year's DRI total spread over its days by the day's share of that
+    year's natural flow (`evap_cfs`). Test (4 gages): same evaporation volume, mean Q_NAT2 unchanged,
+    negative days Taylor below Taylor Park 18 -> 12, Fryingpan nr Ruedi 17 -> 16. Old bug removed with it: a water year's
+    whole evaporation was spread over only the days with flow (Price nr Scofield WY2024 95.8 -> 50.9 cfs).
+    **Production 2026-12-17** (this + winter forward fill + Chaco no fill + Cascade bad period + manual
+    change 12): negative days 31,494 -> 27,748, gages with negatives 106 -> 101; Strawberry nr Duchesne
+    3,122 -> 1,915, Pinnacles 4,921 -> 4,068, Price at Woodside 1,876 -> 1,456, La Boca 529 -> 272, Animas
+    at Durango 22 -> 0; rises: Little Snake nr Dixon 370 -> 666 (forward fill holds 2-3 cfs drought fall
+    flow in WY1990/92 against ~8 cfs lagged return flow; linear ramped to the 300-400 cfs spring readings),
+    Muddy Cr above Antelope 11 -> 31. Chaco Wash mean 8.5 -> 17.2 cfs (mean of measured days only).
+    Pre-change outputs in the session scratchpad `prod_before_evap/`.
   - **Routing** (reservoir basins: trigger reservoirs' median annual storage swing >= 5% of mean
     annual natural flow (capacity if a reservoir has no full water year; was capacity >= 10% until
     2026-12-14; swing is ~50% of capacity, `storage_swing_pct` in nat_results.csv), or
@@ -135,7 +269,11 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
   `frac_in_no_storage`) in `pipeline/data/frac_in.csv`.
   - `NO_NATURAL_FLOW` (2026-12-14): gages processed (observed flow kept) but with all natural-flow
     columns NaN, method `not_estimated` in basin_info, and never used as routing inflows.
-    Currently 09015000 (below Shadow Mountain): Adams Tunnel is added back in full but is mostly
+    Also (2026-12-17, Will) 09285900 (Strawberry at Pinnacles: ~60 cfs observed vs ~350 cfs each of
+    Syar export, aqueduct imports and storage change; ~2,100 negative days) and 09216050 (Big Sandy at Gasson
+    Bridge: Big Sandy Reservoir summer releases exceed observed flow + recorded diversions, 10,100 af/yr
+    negative, 16% of mean flow); Strawberry nr Duchesne then uses the water balance every year (Currant
+    Creek alone covers too little area to route). Currently 09015000 (below Shadow Mountain): Adams Tunnel is added back in full but is mostly
     Lake Granby water lifted by the Farr Pumping Plant (no CDSS record), which gave blocky winter
     natural flow of 250-575 cfs and frac_in 1.17 at Granby. Granby (09019500) now uses the water
     balance (summer only: its observed record is mostly May-Sep); Windy Gap routing fell from
@@ -278,7 +416,72 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
      of its stored water is no longer added back at the Mancos (Steinaker has its service canal 1216,
      Big Sand Wash its outlet canals). Column renamed by hand in `diversions_filtered_filled_cfs.parquet`
      and the `combined_diversion_*` files. Pre-change files in the session scratchpad
-     (`before_feeders/`). **The N: copy of the master table lacks edits 1, 3, 6 (and point 1359) and 8.**
+     (`before_feeders/`). **The N: copy of the master table lacks edits 1, 3, 6 (and point 1359), 8, 11 (and point 1360), 12 and 13.**
+  9. **Smoothing transfers taken out of reservoirs** (2026-12-15; a code rule, not an input edit, so
+     nothing to change on N:). Tunnel records swing day to day (Adams Tunnel ~32 cfs/day in Aug-Nov)
+     and don't cancel the storage change of the reservoir feeding them, so natural flow jumped up and
+     down (Windy Gap late summer, Upper Blue late fall). Each interbasin/intrabasin intake within 3 km
+     (`PAIR_DIST_M`) of a trigger reservoir (its NHD polygon when the trigger point is within 500 m of
+     one, else the point) is paired with the nearest one (`transfer_reservoir_pairs`, 19 intakes at 15
+     reservoirs: Adams -> Shadow Mountain, Roberts Tunnel -> Dillon, Hoosier ditch + tunnel -> Upper
+     Blue, Willow Creek feeder, Homestake, Dolores Tunnel + Great Cut Dike -> McPhee, South Canal ->
+     Crystal, Knight -> Starvation, Strawberry, Currant Creek, Upper Stillwater, Ivanhoe, Vega, Green
+     Mountain, Fruitgrowers). At the reservoir's nearest downstream gage the paired records get the
+     same `NEG_SMOOTH_DAYS` block mean on the same days as its storage change (where natural flow
+     there is <= 0); intrabasin twins (deliveries) alike; the smoothed record is used by every later
+     basin (`transfers_smoothed` in nat_results.csv). Four intakes at reservoirs with no storage record
+     get a fixed 7-day centered mean in every basin (`SMOOTH_DIVERSIONS`): Independence Pass tunnel
+     (308, Grizzly), Windy Gap pump pipeline (709), Leon tunnel canal (356, Leon Park), Rich ditch (902,
+     Chapman). Volume unchanged. Preview vs the previous run: Windy Gap negative days 612 -> 471 and
+     Aug-Nov mean |daily change| 77.7 -> 69.1 cfs; Granby 646 -> 483; Willow Creek 129 -> 44. A 7-day
+     mean of Adams alone (tried first) made Windy Gap worse (612 -> 682 negative days): Adams and
+     Granby/Shadow Mountain storage change partly cancel (r = -0.41 in daily changes).
+  10. **Excluded gages removed from the gage layer** (2026-12-15): 09014050 (Grand Lake outlet),
+     09060799 (Colorado at Catamount Bridge) and 09019000 (Colorado below Lake Granby), the
+     `naturalize.EXCLUDED_BASINS`, were dropped from `spatial_data/all_UCOL_gages.parquet` and `.shp`
+     (284 -> 281) so the app map no longer shows gages without output. They stay in
+     `all_UCOL_basins.parquet`, `dist_matrix.csv` and the other tables. `update_inputs.py` no longer
+     downloads their flow. Pre-change files in the session scratchpad (`before_gage_exclusion/`).
+  11. **Cimarron Canal** (shortID 89, CDSS 6200560, `div_0089_intrabasin`), 2026-12-16: irrigation ->
+     intrabasin. Bostwick Park Project canal: it carries Silver Jack releases from the Cimarron River to
+     Bostwick Park (delivery point 38.5236, -107.7206, inside Uncompahgre at Delta and not the Cimarron
+     or Gunnison at Delta basins). As irrigation, ~50% of its water (73% of the Cimarron basin's
+     irrigation diversions) was assumed to return above Cimarron River at Cimarron (09127000), which
+     gave negative natural flow there on 154 Aug-Sep days in WY2020-25 (Q 21 + diversions 121 - return
+     flow 57 + Silver Jack dS -97 = -11 cfs). **New irrigation point shortID 1360**
+     (`div_1360_irrigation`, same WDID, 38.5236, -107.72) applies the delivered water, like 1359 for
+     Great Cut Dike (no other diversion point in Bostwick Park). `div_1360_irrigation` added to
+     `diversions_filtered_filled_cfs.parquet` as a copy of the 89 record; 89's column renamed there and
+     in the `combined_diversion_records_*` CSVs. Tested first and not adopted: Muskingum routing of
+     Silver Jack dS 30 km to 09127000 (K 11.5 h; negative days 154 -> 157; `plots/QC/routed_dS_silver_jack_09127000.pdf`).
+     Pre-change files in the session scratchpad (`before_cimarron/`). Not on N: yet.
+  12. **Hoosier ditch ended 2010-12-31** (shortID 107, `div_0107_interbasin`, CDSS 3604683, Con Hoosier Sys
+     Blue River Ditch), 2026-12-17: `endDate` 12/31/2010 in the master table, `combined_diversion_sites.csv`,
+     and 107 set to 0 from 2011 in `diversions_filtered_filled_cfs.parquet` and the `combined_diversion_records_*`
+     CSVs. The ditch carries Blue River water and Upper Blue releases to the Hoosier Tunnel (108, 0.5 km away).
+     Before 2011 CDSS put the tunnel's flow in 107's record (108 already starts 2011-01-01 for that reason);
+     from 2011 both were counted: 107 never exceeds 108 (WY2012-25), and in Sep-Dec, when only Upper Blue
+     releases run, the two are identical (r = 1.0, ~2,000 af each vs Upper Blue's ~2,000 af drawdown), so
+     exports were twice the storage drop (Blue River at Blue River October exports 37 -> 18 cfs; mean
+     Q_NAT2 42.7 -> 40.0 cfs). WY2026: 107 > 108 on 153 days (tunnel record incomplete), left as is.
+     Pre-change files in the session scratchpad (`before_hoosier/`). Not on N: yet.
+  13. **Strawberry Aqueduct delivery points** (2026-12-17): Upper Stillwater tunnel (1225), Vat (1229) and Win (1235)
+     delivered to Strawberry Reservoir (40.217241, -111.104192); moved to Currant Creek Reservoir (40.35215,
+     -111.05889), as Hades, Docs and Rhodes. Their water reaches Strawberry through the Currant Creek tunnel
+     (1158, ~75,600 af/yr = the ~76,300 af/yr delivered into Currant Creek), so Strawberry River at Pinnacles
+     imported ~67,000 af/yr twice (estimate since WY1991: mean Q_NAT2 24 -> 115 cfs, negative days 3,873 ->
+     2,025, Jun-Sep -73 -> +61 cfs). Near Duchesne holds both ends either way (unchanged). Remaining summer
+     negatives at both: Strawberry drawdown ~= Syar export (1217, checked: no correlation with Pinnacles flow,
+     so not river releases), and no irrigation diversion records anywhere in the 2,378 km2 basin. Only the
+     master table changed (column names unchanged). Pre-change file in `before_stillwater/`. Not on N: yet.
+     Production (2026-12-17, with the New Fork Lake level shift): Pinnacles mean 21.7 -> 113.5 cfs, negative
+     days 4,068 -> 2,096; **Currant Creek nr Fruitland (09288000) mean 124.6 -> 53.2 cfs, negative days
+     31 -> 844**: it had the mirror error (the Currant Creek tunnel export, 76,400 af/yr, added back with
+     only ~9,400 af/yr of the aqueduct imports that feed it; 125 cfs = ~305 mm/yr from 364 km2, now ~130).
+     Imports (~68,900) and the tunnel export now balance by volume, but not day to day (Currant Creek
+     Reservoir storage change is ~0-3 cfs), so Jul-Aug natural flow (~25-35 cfs) goes negative on ~170 days
+     each month over 36 years. All runs: negative days 27,748 -> 26,630 (98 gages); La Barge Nov 2013
+     minimum -260 -> +191 cfs. Pre-change outputs in `prod_before_newfork/`.
 - **Required inputs not in the repo yet:** `pipeline/inputs/diversions/` needs
   `ucrb_diversion_master_table.csv` and the `nmose_`, `utdwr_`, `cuwcd_` and
   `wyseo_historical_data/` folders, copied from
@@ -310,10 +513,11 @@ validation, added the 5% share rule, validation CSVs and `plot_inflow_validation
    cloud storage, **not committed to git** (the repo history is already ~3 GB).
 6. Deployment plan: archive a frozen dataset plus code on Zenodo/HydroShare (DOI) for the
    paper; host the app on Posit Connect Cloud.
-7. **To do (paper):** write up the manual input changes (steps 1-8 under "MANUAL CHANGES TO
-   INPUTS") in the supporting information: the Dolores Tunnel, South Canal and Great Cut Dike
-   reclassified as exports with their delivery points, the extra Great Cut Dike irrigation point,
-   the basin polygon fixes, Ridgway Reservoir, the Loutsenhizer Arroyo removal and the feeder canals into off-channel reservoirs (step 8), each with why.
+7. **To do (paper):** write up the manual input changes (steps 1-13 under "MANUAL CHANGES TO
+   INPUTS") in the supporting information: the Dolores Tunnel, South Canal, Great Cut Dike and Cimarron Canal
+   reclassified as exports with their delivery points, the extra Great Cut Dike and Bostwick Park irrigation points,
+   the basin polygon fixes, Ridgway Reservoir, the Loutsenhizer Arroyo removal and the feeder canals into off-channel reservoirs (step 8) and the smoothing of transfers taken out of
+   reservoirs (step 9), each with why.
 
 **Known issues, kept as-is because changing them changes results (ask before changing):**
 - (Fixed 2026-12-08) Muskingum routing calculated velocity from mean flow in cfs; it now uses
@@ -342,7 +546,15 @@ validation, added the 5% share rule, validation CSVs and `plot_inflow_validation
 - Water year = Oct 1 – Sep 30. Data start 1979-10-01; output starts 1981.
 
 ## Timeseries columns
-Unit suffix `_cms` / `_cfs` / `_mmd`. Key columns: `Q_cfs` (observed, gap-filled),
+Unit suffix `_cms` / `_cfs` / `_mmd`. Key columns: `Q_cfs` (observed, gap-filled: `common.fill_discharge_data`,
+Oct-Apr gaps <= 182 days, May-Sep gaps <= 6 days; **since 2026-12-17 (Will) winter gaps are forward-filled**, holding
+the last reading until the gage comes back on, `naturalize.FLOW_WINTER_FILL = 'ffill'`; summer gaps stay linear;
+storage still interpolates linearly. Vs linear, from the streamflow cache: 54,201 winter gage-days at 155 gages,
+mean flow -31..+20% (|change| > 2% at 18 gages, mostly seasonal gages that restart on the spring rise: Trail Creek
+-31%, Hurd Creek -27%, Fraser at Tabernash -8%, Little Snake nr Dixon -4%). Caveat: a gap that starts on a storm peak
+holds the peak (San Juan at Bolack 6,850 cfs for 14 days from 2026-10-23; Chaco Wash 56 cfs for 130 days, WY1982).
+Chaco Wash (09367680, ephemeral) is never filled (`naturalize.NO_FILL_GAGES`, 2026-12-17, Will): 684 measured days
+kept, 2,240 before),
 `Q_unfilled_cfs` (observed), `Q_CU_cfs` (total consumptive use), `<type>_cfs` per CU type
 (irrigation, municipal, interbasin, industrial, hydropower, intrabasin, transbasin, evap),
 `storage_change_cfs` (trigger-reservoir storage change added to Q_NAT2, + = filling),

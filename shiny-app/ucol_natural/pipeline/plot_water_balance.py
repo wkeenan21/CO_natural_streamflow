@@ -64,10 +64,11 @@ def terms_for(gage, df, dS_all, res_names, names, smoothed=False):
         t['lagged irrigation return flow'] = df['lagged_rf_cfs'].fillna(0)
     for r in res_names:
         s = dS_all[r].loc[df.index[0]:].fillna(0)  # past the last diversion day, as in the pipeline
-        # naturalize.py: STORAGE_SMOOTH_DAYS centered mean of every storage change
-        s = s.rolling(N.STORAGE_SMOOTH_DAYS, center=True,
-                      min_periods=N.STORAGE_SMOOTH_DAYS // 2 + 1).mean().fillna(0)
         t[f'storage change: {r}'] = s.reindex(df.index).fillna(0)
+    if 'storage_change_raw_cfs' in df.columns:
+        # naturalize.py: volume-conserving block mean where natural flow <= 0 (NEG_SMOOTH_DAYS)
+        t['storage smoothing where natural flow <= 0'] = (df['storage_change_cfs']
+                                                         - df['storage_change_raw_cfs']).fillna(0)
     if 'evap_cfs' in df.columns:
         t['reservoir evaporation'] = -df['evap_cfs'].fillna(0)
     t = pd.DataFrame(t, index=df.index)
@@ -174,8 +175,8 @@ def page(pdf, gage, res_row, dS_all, names, n_years, clim_start, png_dir=None):
 
     meth = res_row.get('method', '')
     fig.suptitle(f"{gage}  {df['name'].iloc[0]}   |   app method: {meth}   |   trigger reservoirs: "
-                 f"{', '.join(res_names) or 'none'}   |   storage {N.STORAGE_SMOOTH_DAYS}-day mean, transfers "
-                 f"{f'{N.TRANSFER_SMOOTH_DAYS}-day mean' if smoothed else 'unsmoothed'}   |   irrigation CU factor "
+                 f"{', '.join(res_names) or 'none'}   |   storage daily, {N.NEG_SMOOTH_DAYS}-day block mean where natural flow <= 0"
+                 f"   |   irrigation CU factor "
                  f"{res_row.get('irr_cu_factor', np.nan):.2f}, Glover a {res_row.get('glover_a_ft', np.nan):,.0f} ft",
                  x=0.06, ha='left', fontsize=11, y=0.95)
     pdf.savefig(fig, bbox_inches='tight')

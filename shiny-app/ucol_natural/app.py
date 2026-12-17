@@ -432,7 +432,7 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
                 return filtered_df, (first_valid_str, last_valid_str)
 
             unit_cols = [col for col in df.columns if col.endswith(f'_{unit_choice}')]
-            columns = ['date'] + unit_cols
+            columns = ['date'] + unit_cols + (['nat_method'] if 'nat_method' in df.columns else [])
             filtered_df = filtered_df[columns]
 
             return filtered_df, (first_valid_str, last_valid_str)
@@ -530,14 +530,19 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
             else:
                 subtitle=dict()
 
-            q_nat_usbr = f'Q_NATUSBR_{unit}'
-            if q_nat_usbr in df.columns:
-                usbr_test = df[q_nat_usbr].notna().any()
-                if usbr_test:
+            # reservoir storage change (+ = filling, added to natural flow), on water-balance days only:
+            # routed days build natural flow from upstream gages and don't use it
+            ds_col = f'storage_change_{unit}'
+            if ds_col in df.columns:
+                ds = df[ds_col]
+                if 'nat_method' in df.columns:
+                    ds = ds.where(df['nat_method'] == 'water_balance')
+                if (ds.fillna(0) != 0).any():
                     fig.add_trace(go.Scatter(
-                        x=df['date'], y=df[q_nat_usbr], name='USBR Estimated Natural Flow', mode='lines',
-                        line=dict(color='black', width=2, dash='dash'),
-                        hovertemplate='<b>USBR Natural Flow</b><br> %{y:.1f} ' + unit + '<extra></extra>'
+                        x=df['date'], y=ds, name='reservoir storage change', mode='lines',
+                        line=dict(color='black', width=1),
+                        hovertemplate='<b>reservoir storage change</b> (+ = filling)<br>%{y:.1f} '
+                                      + unit + '<extra></extra>'
                     ))
 
             # observed flow last so it is drawn on top of the CU shading (e.g. transbasin imports)
@@ -562,12 +567,30 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
             # go again
             return fig
 # BOTTOM PANEL: parameters of the selected basin
-METHOD_LABELS = {
-    'standard': 'Observed flow + consumptive use, with lagged irrigation return flows',
-    'below_reservoir': 'Below a reservoir: sum of routed natural inflows, scaled to the basin',
-    'reservoir_short_record': 'Reservoir basin with under 10 years of record: not estimated',
-    'not_estimated': 'Not estimated: unrecorded transfers into this basin make the natural flow unreliable',
+WATER_BALANCE = 'Water balance'
+ROUTED = 'Upstream natural flow, routed and scaled'
+METHOD_NOTES = {
+    WATER_BALANCE: 'observed flow + consumptive use + reservoir storage change, with lagged '
+                   'irrigation return flows',
+    ROUTED: 'natural flow of the upstream gages, routed to this gage and scaled up to cover the '
+            'ungaged area',
 }
+NOT_ESTIMATED = 'Not estimated: unrecorded transfers into this basin make the natural flow unreliable'
+
+
+def method_text(b):
+    """'Water balance' or 'Upstream natural flow, routed and scaled' (with water-year counts when a
+    reservoir basin uses both)."""
+    if b['method'] == 'not_estimated':
+        return NOT_ESTIMATED, None
+    n_r = int(b['wy_routing']) if 'wy_routing' in b and pd.notna(b['wy_routing']) else 0
+    n_w = int(b['wy_water_balance']) if 'wy_water_balance' in b and pd.notna(b['wy_water_balance']) else 0
+    if n_r and n_w:
+        wy = lambda n: f"{n} water year{'s' if n != 1 else ''}"
+        return (f"{ROUTED} ({wy(n_r)}); {WATER_BALANCE} ({wy(n_w)})",
+                f"{ROUTED}: {METHOD_NOTES[ROUTED]}. {WATER_BALANCE}: {METHOD_NOTES[WATER_BALANCE]}.")
+    m = ROUTED if n_r else WATER_BALANCE
+    return m, METHOD_NOTES[m].capitalize() + '.'
 
 
 def info_item(label, value, note=None):
@@ -598,23 +621,25 @@ with ui.card(fill=False):
         else:
             dist_note = "no irrigated land mapped; basin median used"
         cu_note = "share of diverted water consumed by crops; the rest returns to the stream"
-        if b['method'] == 'below_reservoir':
-            # below reservoirs the estimate comes from the inflow basins and their own parameters
+        n_w = b['wy_water_balance'] if 'wy_water_balance' in b and pd.notna(b['wy_water_balance']) else 1
+        if b['method'] == 'below_reservoir' and n_w == 0:
+            # every year routed: the estimate comes from the inflow basins and their own parameters
             unused = " (not used here: the estimate comes from the inflow basins)"
             dist_note += unused
             cu_note += unused
-        items = [
-            info_item("Drainage area", f"{b['area_km2']:,.0f} km²"),
-            info_item("Irrigation efficiency", f"{b['irr_cu_factor']:.2f}", cu_note),
-            info_item("Irrigated land to stream", dist, dist_note),
-            info_item("Diversion sites", f"{int(b['n_diversions'])}"),
-        ]
+        items = [info_item("Drainage area", f"{b['area_km2']:,.0f} km²")]
+        if has_irrigation(gage):   # irrigation parameters only where irrigation is diverted
+            items += [info_item("Irrigation efficiency", f"{b['irr_cu_factor']:.2f}", cu_note),
+                      info_item("Irrigated land to stream", dist, dist_note)]
+        items.append(info_item("Diversion sites", f"{int(b['n_diversions'])}"))
         if pd.notna(b['nse_usbr']) and np.isfinite(b['nse_usbr']):
             items.append(info_item("Fit to USBR natural flow (monthly)",
                                    f"NSE {b['nse_usbr']:.2f}, bias {b['pbias_usbr']:+.0f}%"))
 
+        label, note = method_text(b)
         parts = [
-            ui.div(ui.span("Method: ", class_="text-muted"), METHOD_LABELS.get(b['method'], b['method']),
+            ui.div(ui.span("Method: ", class_="text-muted"), label,
+                   ui.div(note, class_="text-muted", style="font-size: 0.75rem;") if note else None,
                    style="margin-bottom: 8px;"),
             ui.div(*items, style="display: flex; flex-wrap: wrap; gap: 12px 24px;"),
         ]

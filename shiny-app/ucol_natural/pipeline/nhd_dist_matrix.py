@@ -59,6 +59,15 @@ Output
   pipeline/data/nhd/dist_matrix_nhd.csv     km, same layout as spatial_data/dist_matrix.csv
                                             (first column 'gage'); NaN = not on one flow path
   pipeline/data/nhd/dist_matrix_nhd_snap.csv  per-gage snap report
+
+Reservoirs (--reservoirs, 2026-12-17)
+  Flow-path km from each storage_reservoirs.csv point to every gage downstream of it, for the
+  Muskingum routing of storage change in naturalize.py. The point is snapped to the nearest
+  artificial path (the centerline through the reservoir) within RES_SNAP_PATH_M, else the
+  nearest perennial stream / artificial path within RES_SNAP_MAX_M, else any natural flowline.
+  Directed: only gages downstream of the reservoir get a distance.
+  -> spatial_data/reservoir_gage_dist.csv (rows reservoirs, columns gages, km; NaN = not downstream)
+     pipeline/data/nhd/reservoir_snap.csv (snap report)
 """
 import argparse
 import re
@@ -71,7 +80,7 @@ import numpy as np
 import pandas as pd
 import shapely
 from scipy.sparse import coo_matrix
-from scipy.sparse.csgraph import connected_components, dijkstra
+from scipy.sparse.csgraph import breadth_first_order, connected_components, dijkstra
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common as C
@@ -90,6 +99,9 @@ MAIN_CLASSES = ['stream_perennial', 'artificial_path']   # preferred when no nam
 NODE_DECIMALS = 1        # round end points to 0.1 m to join flowlines
 SNAP_MAX_M = 500.0       # search radius for gage snapping
 # broken NHD flow paths: (upstream gage, next gage downstream) measured as a straight line
+RES_SNAP_PATH_M = 1000.0  # reservoir point -> artificial path through the reservoir
+RES_SNAP_MAX_M = 20000.0  # WY lake stations are up to ~15 km from an NHD waterbody
+RES_SNAP_PATH = C.NHD_DIR / "reservoir_snap.csv"
 STRAIGHT_LINE_REACHES = [('09379025', '09379200')]   # Chinle Creek at Chinle -> nr Mexican Water
 
 # gage-name abbreviations -> GNIS words
@@ -260,10 +272,110 @@ def apply_straight_line_reaches(dm, gages):
     return dm
 
 
+def snap_reservoirs(sites, fl):
+    """Flowline and position for each reservoir point (ids 'res:<name>', same columns as snap_gages)."""
+    tree = shapely.STRtree(fl.geometry.values)
+    rows = []
+    for _, r in sites.iterrows():
+        pt = r.geometry
+        cand = tree.query(pt, predicate='dwithin', distance=RES_SNAP_MAX_M)
+        c = fl.iloc[cand].copy()
+        c = c[~c['bridge']]
+        c['d'] = c.geometry.distance(pt)
+        art = c[(c['flow_class'] == 'artificial_path') & (c['d'] <= RES_SNAP_PATH_M)]
+        main = c[c['flow_class'].isin(MAIN_CLASSES)]
+        for sub, match in [(art, 'artificial_path'), (main, 'main'), (c, 'any')]:
+            if len(sub):
+                best = sub.sort_values('d').iloc[0]
+                break
+        else:
+            rows.append(dict(gage=f"res:{r['name']}", name=r['name'], line=-1, pos_m=np.nan,
+                             snap_m=np.nan, gnis_name=None, flow_class=None, match='none'))
+            continue
+        li = best.name
+        rows.append(dict(gage=f"res:{r['name']}", name=r['name'], line=li,
+                         pos_m=fl.geometry.iloc[li].project(pt), snap_m=best['d'],
+                         gnis_name=best['gnis_name'], flow_class=best['flow_class'], match=match))
+    return pd.DataFrame(rows)
+
+
+def reservoir_distances(fl, start, end, n_nodes, gages):
+    sites = pd.read_csv(C.STORAGE_SITES_PATH)
+    sites = gpd.GeoDataFrame(sites, geometry=gpd.points_from_xy(sites.lon, sites.lat),
+                             crs=4326).to_crs(5070)
+    rs = snap_reservoirs(sites, fl)
+    gsnap = snap_gages(gages, fl)
+    # A snap onto a centerline piece that drains nowhere (off-channel reservoirs whose outlet is a
+    # canal, isolated pieces at some dams): move to the nearest natural flowline from whose end the
+    # gage of the smallest basin holding the reservoir is reachable.
+    basins = gpd.read_parquet(C.BASINS_PATH).to_crs(5070)
+    basins.index = [C.fix_gage_id(i) for i in basins.index]
+    basins = basins[basins.index.isin(gages.index)]
+    g0, gnode = build_graph(fl, start, end, n_nodes, gsnap)
+    tree = shapely.STRtree(fl.geometry.values)
+    for i, r in sites.iterrows():
+        inside = basins[basins.contains(r.geometry)]
+        if inside.empty:
+            continue
+        target = gnode.get(inside.geometry.area.idxmin(), -1)
+        if target < 0:
+            continue
+        li = rs.at[i, 'line']
+        if li >= 0 and target in set(breadth_first_order(g0, end[li], directed=True,
+                                                          return_predecessors=False)):
+            continue
+        cand = tree.query(r.geometry, predicate='dwithin', distance=RES_SNAP_MAX_M)
+        c = fl.iloc[cand]
+        c = c[~c['bridge']]
+        dist = c.geometry.distance(r.geometry).sort_values()
+        for lj in dist.index[:300]:
+            if target in set(breadth_first_order(g0, end[lj], directed=True,
+                                                 return_predecessors=False)):
+                rs.loc[i, ['line', 'pos_m', 'snap_m', 'gnis_name', 'flow_class', 'match']] = [
+                    lj, fl.geometry.iloc[lj].project(r.geometry), dist[lj], fl.at[lj, 'gnis_name'],
+                    fl.at[lj, 'flow_class'], 'connected']
+                break
+        else:
+            print(f"  {r['name']}: no flowline within {RES_SNAP_MAX_M:.0f} m drains to "
+                  f"{inside.geometry.area.idxmin()}")
+    rs['line'] = rs['line'].astype(int)
+    print('reservoir snap:', rs['match'].value_counts().to_dict(),
+          f"| snap distance median {rs['snap_m'].median():.0f} m, max {rs['snap_m'].max():.0f} m")
+    print(rs.loc[rs['match'] == 'connected', ['name', 'snap_m', 'gnis_name', 'flow_class']]
+          .round(0).to_string())
+    snap = pd.concat([gsnap, rs], ignore_index=True)
+    graph, node = build_graph(fl, start, end, n_nodes, snap)
+    ids = list(gages.index)
+    res = [g for g in rs['gage'] if g in node]
+    d = dijkstra(graph, directed=True, indices=[node[g] for g in res])
+    cols = [node.get(g, -1) for g in ids]
+    out = np.full((len(res), len(ids)), np.nan)
+    for j, n in enumerate(cols):
+        if n >= 0:
+            out[:, j] = d[:, n] / 1000.0
+    out[~np.isfinite(out)] = np.nan
+    dm = pd.DataFrame(out, index=pd.Index([g[4:] for g in res], name='reservoir'), columns=ids)
+    # reservoir inside a basin but no flow path to its gage: report
+    miss = []
+    for _, r in sites.iterrows():
+        inside = basins.index[basins.contains(r.geometry)]
+        for g in inside:
+            if g in dm.columns and pd.isna(dm.loc[r['name'], g]):
+                miss.append((r['name'], g))
+    print(f'{len(miss)} reservoir-basin pairs without a flow path (naturalize.py uses the straight '
+          f'line): {miss[:30]}')
+    dm.to_csv(C.RES_GAGE_DIST_PATH)
+    rs.drop(columns='line').to_csv(RES_SNAP_PATH, index=False)
+    print(f'wrote {C.RES_GAGE_DIST_PATH} ({int(dm.notna().values.sum())} reservoir-gage pairs)\n'
+          f'wrote {RES_SNAP_PATH}')
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--install', action='store_true',
                    help='also overwrite spatial_data/dist_matrix.csv')
+    p.add_argument('--reservoirs', action='store_true',
+                   help='only write the reservoir -> gage distances (spatial_data/reservoir_gage_dist.csv)')
     args = p.parse_args()
     t0 = time.time()
 
@@ -279,6 +391,10 @@ def main():
     fl, start, end = fl[keep].reset_index(drop=True), start[keep], end[keep]
     print(f"{int(fl['bridge'].sum())} of {n_cand} pipeline/other/named-channel bridges <= {BRIDGE_MAX_M:.0f} m "
           f"close gaps; the rest would add second routes and are dropped")
+
+    if args.reservoirs:
+        reservoir_distances(fl, start, end, n_nodes, gages)
+        return
 
     snap = snap_gages(gages, fl)
     print('snap match:', snap['match'].value_counts().to_dict(),

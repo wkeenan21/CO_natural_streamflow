@@ -12,10 +12,14 @@ record from USBR HydroData, CDSS or Utah DWRi, > 1,000 af) inside the basin.
   Water balance (every basin):
   Q_NAT_cfs   = Q_cfs - evap_cfs - Q_CU_cfs   (add back consumptive use and reservoir evap)
   Q_NAT2_cfs  = Q_NAT_cfs with irrigation diversions removed and Glover-lagged return flows added
-                back, plus storage_change_cfs (15-day mean of the trigger reservoirs' summed storage
-                change, 0 where a record is missing); not floored at 0 (since 2026-12-14). evap_cfs (DRI) is used only in
-                basins with a trigger reservoir: each water year's total, spread over the days in
-                proportion to the day's share of that year's natural flow.
+                back, plus storage_change_cfs (the trigger reservoirs' daily storage change, 0 where
+                a record is missing, each Muskingum-routed to this gage over its NHD flow path with a
+                low-flow and a high-flow K (route_storage_change, since 2026-12-17); same-day sum in
+                storage_change_raw_cfs); not floored at 0 (since 2026-12-14). Since 2026-12-17
+                (EVAP_IN_STORAGE) each trigger reservoir's daily DRI evaporation is part of its storage
+                change (routed with it; same-day sum in evap_in_storage_cfs) and there is no evap_cfs.
+                Before, evap_cfs (DRI, basins with a trigger reservoir only) was each water year's
+                total spread over the days in proportion to the day's share of that year's natural flow.
   Routing (reservoir basins: trigger median annual storage swing >= STORAGE_MISSING_MAX_PCT of mean
   annual natural flow, or 'below' + 'reservoir' in the name), per water year when an inflow set exists:
                 Q_NAT2_cfs = Muskingum-routed naturalized inflow gages / frac_in, with
@@ -93,16 +97,64 @@ FRAC_IN_MIN = 0.75
 STORAGE_MISSING_MAX_PCT = 5.0
 # a reservoir has storage in a water year when >= this share of its days have a storage change
 STORAGE_YEAR_MIN_FRAC = 0.8
-# Trigger-reservoir storage change (a plain daily difference from storage.py) always gets a
-# STORAGE_SMOOTH_DAYS centered mean: daily readings are noisy (winter/ice, coarse resolution) and
-# one-day swings made negative natural flow (Yampa above Stagecoach). In a basin with both storage
-# change and a non-zero export/import (TRANSFER_USES), those diversion records get the same mean, so
-# reservoir releases cancel against the operator-set transfer records they feed. History: 30-day
-# storage mean everywhere until 2026-12-14; then storage + transfers 15-day only in transfer
-# basins, unsmoothed elsewhere; 15-day storage everywhere since 2026-12-14.
-STORAGE_SMOOTH_DAYS = 15
-TRANSFER_SMOOTH_DAYS = STORAGE_SMOOTH_DAYS
+# Trigger-reservoir storage change (storage.py: QC'd, interpolated, daily difference) is used as is,
+# except at each reservoir's nearest downstream gage (storage_qc_gages): where the water-balance
+# natural flow there is <= 0, each run of such days starts a block from its first day to
+# NEG_SMOOTH_DAYS - 1 days after its last (overlapping blocks merge), and the reservoir's storage change
+# on every day of the block is set to the block mean, so its volume is unchanged (negative_blocks,
+# block_mean). The smoothed series is then used unchanged by every larger basin. Since 2026-12-15. History: 30-day centered storage mean
+# everywhere until 2026-12-14; then 15-day storage + transfers in transfer basins; then 15-day storage
+# everywhere with transfers (TRANSFER_USES) smoothed alike in basins with storage. Transfers are no
+# longer smoothed: the 15-day transfer mean existed to keep transfers on the storage timescale.
+NEG_SMOOTH_DAYS = 7
+# Block-smoothing switch (storage change and the transfers paired with it): off since 2026-12-16
+# (Will, to troubleshoot with the actual dS in the app). Storage change is then raw daily.
+NEG_SMOOTHING = False
+# Winter (Oct-Apr) gaps in observed flow (<= 182 days) hold the last reading until the gage comes
+# back on ('ffill', 2026-12-17, Will; was 'linear'). Summer gaps (<= 6 days) stay linear.
+FLOW_WINTER_FILL = 'ffill'
+# Gages whose observed flow gaps are never filled (2026-12-17, Will): Chaco Wash is ephemeral, so a
+# held or interpolated storm reading isn't a credible estimate of the missing days (ffill held 56 cfs
+# for 130 days in WY1982).
+NO_FILL_GAGES = {'09367680'}  # Chaco Wash at Chaco Canyon National Monument
+# Reservoir evaporation in storage change (2026-12-17, Will): each DRI reservoir's daily evaporation is
+# added to its trigger reservoir's storage change (load_storage_evap), so it is routed with it and
+# offsets drawdowns that are only evaporation. storage_change_cfs then includes evaporation and there
+# is no evap_cfs term (was: each water year's DRI total spread over the days by natural-flow share).
+EVAP_IN_STORAGE = True
+# Storage change routing (2026-12-17, Will): each trigger reservoir's daily storage change is
+# Muskingum-routed to the gage over its NHD flow path (spatial_data/reservoir_gage_dist.csv,
+# nhd_dist_matrix.py --reservoirs; straight line if missing), hourly steps, x = DS_MUSK_X, with two
+# K = L / v, v = 0.5 * Q^0.4 (m/s, Q in cms, as route_streamflow_muskingum_cfs): high-flow days
+# (DS_FLOW_SMOOTH_DAYS-day mean observed flow at the gage >= its record median) use the mean flow of
+# those days, low-flow days the mean of the rest, so travel is slower in winter and late summer.
+ROUTE_STORAGE = True
+DS_ROUTE_MIN_KM = 5.0        # reservoirs closer than this to the gage are not routed (Willow Creek, 0.3 km)
+# Storage-change noise (2026-12-17, Will; smooth_small_changes): days within SMALL_DS_FRAC x the
+# SMALL_DS_QUANTILE quantile of the reservoir's |dS| of their SMALL_DS_DAYS-day trend get non-merging
+# block means (mass-conserving). Smooths gauge noise around steady winter drawdown / fill.
+SMALL_DS_FRAC = 0.05
+SMALL_DS_QUANTILE = 0.95
+SMALL_DS_DAYS = 7
+DS_MUSK_X = 0.2
+DS_FLOW_SMOOTH_DAYS = 7
+DS_MIN_Q_CMS = 0.01          # velocity floor for nearly dry gages (v = 0.08 m/s)
 TRANSFER_USES = ('interbasin', 'intrabasin', 'transbasin')
+# Manual change 9 (2026-12-15, CLAUDE.md): transfers taken out of reservoirs. Day-to-day swings in a
+# tunnel record don't cancel the storage change of the reservoir feeding it (Adams Tunnel at Windy Gap,
+# Hoosier at Upper Blue). Each interbasin/intrabasin intake within PAIR_DIST_M of a trigger reservoir
+# (its NHD polygon when the trigger point is within 500 m of one, else the point) is paired with it
+# (transfer_reservoir_pairs) and gets the same NEG_SMOOTH_DAYS block mean on the same days as that
+# reservoir's storage change, at the reservoir's nearest downstream gage; the smoothed record is used
+# by every later basin. Intakes at reservoirs with no storage record get a fixed centered rolling mean
+# in every basin (SMOOTH_DIVERSIONS). Volume unchanged either way.
+PAIR_DIST_M = 3000
+SMOOTH_DIVERSIONS = {
+    'div_0308_interbasin': 7,   # Independence Pass tunnel (Twin Lakes), from Grizzly Reservoir
+    'div_0709_intrabasin': 7,   # Windy Gap pump pipeline, from Windy Gap Reservoir
+    'div_0356_intrabasin': 7,   # Leon tunnel canal, at Leon Park Reservoir
+    'div_0902_intrabasin': 7,   # Rich ditch, at Chapman Reservoir
+}
 # before these reservoirs existed or first filled, storage change is 0 (not missing)
 FIRST_FILL = ('Mcphee Reservoir', 'Ridgway Reservoir', 'Lake Nighthorse')
 AF_PER_CFS_DAY = 1.98347
@@ -117,7 +169,18 @@ NO_NATURAL_FLOW = {
     # Granby water lifted by the Farr Pumping Plant, which has no CDSS record. Winter "natural"
     # flow came out 250-575 cfs and frac_in at Granby (09019500) 1.17 from 58% of its area.
     '09015000': 'Adams Tunnel export fed by unrecorded Farr Pumping Plant imports from Lake Granby',
+    # 2026-12-17, Will: natural flow is a small residual of large transfers and reservoir releases
+    '09285900': 'Strawberry River at Pinnacles: just below Soldier Creek Dam; ~60 cfs observed vs ~350 cfs '
+                'each of Syar export, aqueduct imports and storage change; ~2,100 negative days',
+    '09216050': 'Big Sandy River at Gasson Bridge: summer Big Sandy Reservoir releases exceed observed '
+                'flow + recorded diversions; 16% of mean flow negative (10,100 af/yr)',
 }
+# Diversion records whose unreported days (no value in the raw download, from WY1980 to today) make
+# natural flow unknown in every basin that holds them, instead of the gap fill's 0 (2026-12-17, Will).
+# Adams Tunnel: CDSS has no record 2002-11-01..2003-10-31, 1987-09-13..10-12, Mar-Apr 1990, Nov 2019
+# and after 2025-10-31; read as 0 export it gave Granby / Windy Gap Q_NAT2 down to -455 cfs for 135 days
+# (Nov 2002 - Mar 2003; Granby drew down ~90,000 af) and propagated to Kremmling and Dotsero.
+GAP_MISSING_DIVERSIONS = ['div_0078_interbasin']
 
 
 # --------------------------------------------------------------------------
@@ -325,10 +388,10 @@ def load_storage():
 
     Returns (sites, dS, has): sites = storage_reservoirs.csv as points (EPSG:5070) with swing_af
     (storage.median_annual_swing); dS = daily storage change (cfs, + = filling) per site name
-    (storage.storage_change_cfs: QC, gap fill, daily difference; smoothed later in naturalize_gage;
-    NaN outside the record); has = water year x site, True when
-    the site has storage change on >= STORAGE_YEAR_MIN_FRAC of the days, or the year is before a
-    FIRST_FILL reservoir's record."""
+    (storage.storage_change_cfs: QC, USBR delta storage, every gap interpolated, daily difference;
+    NaN outside the record); has = water year x site, True when the site has storage on
+    >= STORAGE_YEAR_MIN_FRAC of the days (storage.storage_present: gaps count only up to the old
+    200 / 30-day fill limits), or the year is before a FIRST_FILL reservoir's record."""
     import geopandas as gpd
     import storage as ST   # imported here: the app imports this module without requests
     sites = pd.read_csv(C.STORAGE_SITES_PATH)
@@ -341,19 +404,150 @@ def load_storage():
     missing = sorted(set(sites['name']) - set(raw.columns))
     if missing:
         print(f"WARNING: no storage record for {missing}; their storage change is missing")
-    dS = pd.DataFrame({r['name']: (ST.storage_change_cfs(raw[r['name']], r['capacity_af'])
-                                   if r['name'] in raw.columns else pd.Series(dtype=float))
-                       for _, r in sites.iterrows()})
-    dS = dS.reindex(pd.date_range(C.START_DATE, C.end_date()))
-    sites['swing_af'] = [ST.median_annual_swing(raw[r['name']], r['capacity_af'], STORAGE_YEAR_MIN_FRAC)
-                         if r['name'] in raw.columns else np.nan for _, r in sites.iterrows()]
+    dsr = pd.read_parquet(C.STORAGE_DS_PATH) if C.STORAGE_DS_PATH.exists() else pd.DataFrame()
+    dsr.index = pd.to_datetime(dsr.index)
+    days = pd.date_range(C.START_DATE, C.end_date())
+    dS, present, swing = {}, {}, {}
+    for _, r in sites.iterrows():
+        n = r['name']
+        if n not in raw.columns:
+            dS[n], present[n], swing[n] = pd.Series(dtype=float), pd.Series(dtype=bool), np.nan
+            continue
+        t = ST.qc_storage(raw[n], r['capacity_af'], dsr[n] if n in dsr.columns else None)
+        dS[n] = smooth_small_changes(ST.storage_change_cfs(None, t=t))
+        present[n] = ST.storage_present(None, t=t)
+        swing[n] = ST.median_annual_swing(None, min_frac=STORAGE_YEAR_MIN_FRAC, t=t)
+    dS = pd.DataFrame(dS).reindex(days)
+    present = pd.DataFrame(present).reindex(days).fillna(False).astype(bool)
+    sites['swing_af'] = sites['name'].map(swing)
     wyi = dS.index.year + (dS.index.month >= 10)
-    has = dS.notna().groupby(wyi).mean() >= STORAGE_YEAR_MIN_FRAC
+    has = present.groupby(wyi).mean() >= STORAGE_YEAR_MIN_FRAC
     for n in FIRST_FILL:
         first = dS[n].first_valid_index() if n in dS.columns else None
         if first is not None:
             has.loc[has.index < first.year + (first.month >= 10), n] = True
     return sites, dS, has
+
+
+def smooth_small_changes(ds):
+    """Mass-conserving smoothing of storage-change noise (2026-12-17, Will). A quiet day is one whose
+    storage change is within SMALL_DS_FRAC x the SMALL_DS_QUANTILE quantile of |ds| of its own
+    SMALL_DS_DAYS-day centered mean (noise around a trend, e.g. Granby's steady winter drawdown). Each
+    quiet day not yet in a block starts one: the run of quiet, consecutive days within +-SMALL_DS_DAYS//2
+    of it, set to its mean. Blocks never merge (<= SMALL_DS_DAYS days) and stop at days that depart
+    from their trend, so release changes are kept. Volume is unchanged exactly."""
+    v = ds.dropna()
+    if len(v) < SMALL_DS_DAYS:
+        return ds
+    h = SMALL_DS_DAYS // 2
+    thr = SMALL_DS_FRAC * v.abs().quantile(SMALL_DS_QUANTILE)
+    trend = v.rolling(SMALL_DS_DAYS, center=True, min_periods=h + 1).mean()
+    quiet = ((v - trend).abs() < thr).values
+    x = v.values.astype(float).copy()
+    n = len(x)
+    gap = np.r_[True, np.diff(v.index.values).astype('timedelta64[D]').astype(int) != 1]
+    end = -1
+    for i in np.flatnonzero(quiet):
+        if i <= end:
+            continue
+        lo = i
+        while lo > max(i - h, end + 1, 0) and quiet[lo - 1] and not gap[lo]:
+            lo -= 1
+        hi = i
+        while hi < min(i + h, n - 1) and quiet[hi + 1] and not gap[hi + 1]:
+            hi += 1
+        x[lo:hi + 1] = x[lo:hi + 1].mean()
+        end = hi
+    out = ds.copy()
+    out.loc[v.index] = x
+    return out
+
+
+def ds_muskingum_coefs(K_s, dt=3600.0, x=DS_MUSK_X):
+    den = 2 * K_s * (1 - x) + dt
+    return (-2 * K_s * x + dt) / den, (2 * K_s * x + dt) / den, (2 * K_s * (1 - x) - dt) / den
+
+
+def route_storage_change(ds_cfs, dist_km, q_cfs, a=0.5, b=0.4):
+    """Route one reservoir's daily storage change (cfs, no NaN) dist_km to a gage (see ROUTE_STORAGE).
+
+    Hourly linear Muskingum; K switches between the low-flow and high-flow value at day boundaries,
+    carrying the routing state across. Returns (routed daily series, K_low days, K_high days)."""
+    from scipy.signal import lfilter
+    qs = q_cfs.rolling(DS_FLOW_SMOOTH_DAYS, center=True, min_periods=1).mean().ffill().bfill()
+    high = (qs >= qs.median()).values
+    K = {}
+    for k, sel in (('low', ~high), ('high', high)):
+        q = max((qs[sel].mean() if sel.any() else qs.mean()) / C.CMS_TO_CFS, DS_MIN_Q_CMS)
+        K[k] = dist_km * 1000.0 / (a * q ** b)          # seconds
+    if dist_km <= 0:
+        return ds_cfs.copy(), 0.0, 0.0
+    h = np.repeat(ds_cfs.values.astype(float), 24)
+    hh = np.repeat(high, 24)
+    out = np.empty_like(h)
+    edges = np.r_[0, np.flatnonzero(np.diff(hh.astype(int))) + 1, len(h)]
+    x = DS_MUSK_X
+    xprev = yprev = h[0]                                # steady start
+    kprev = None
+    for i0, i1 in zip(edges[:-1], edges[1:]):
+        k = K['high' if hh[i0] else 'low']
+        if kprev is not None:
+            # keep reach storage S = K (x I + (1 - x) O) unchanged when K switches (volume conserving)
+            yprev = (kprev / k * (x * xprev + (1 - x) * yprev) - x * xprev) / (1 - x)
+        c0, c1, c2 = ds_muskingum_coefs(k)
+        out[i0:i1], _ = lfilter([c0, c1], [1.0, -c2], h[i0:i1], zi=[c1 * xprev + c2 * yprev])
+        xprev, yprev, kprev = h[i1 - 1], out[i1 - 1], k
+    return (pd.Series(out.reshape(-1, 24).mean(axis=1), index=ds_cfs.index),
+            K['low'] / 86400, K['high'] / 86400)
+
+
+def basin_storage_change(res_names, gage, df, inp):
+    """(routed sum, same-day sum, routing info) of the trigger reservoirs' storage change at gage."""
+    same = inp['storage_dS'][res_names].reindex(df.index).fillna(0)
+    if not ROUTE_STORAGE:
+        return same.sum(axis=1), same.sum(axis=1), ''
+    dist, sites, gpts = inp['res_dist'], inp['storage_sites'].set_index('name'), inp['gage_points']
+    total, info = pd.Series(0.0, index=df.index), []
+    for r in res_names:
+        L = dist.at[r, gage] if (r in dist.index and gage in dist.columns) else np.nan
+        how = 'nhd'
+        if pd.isna(L):
+            L, how = sites.geometry[r].distance(gpts[gage]) / 1000.0, 'line'
+        if L < DS_ROUTE_MIN_KM:
+            total = total + same[r]
+            info.append(f'{r}:{L:.1f}km:not routed')
+            continue
+        routed, klo, khi = route_storage_change(same[r], L, df['Q_cfs'])
+        total = total + routed
+        info.append(f'{r}:{L:.1f}km{"(line)" if how == "line" else ""}:K{klo:.2f}/{khi:.2f}d')
+    return total, same.sum(axis=1), ';'.join(info)
+
+
+def negative_blocks(neg, x=NEG_SMOOTH_DAYS):
+    """(start, end) positions: each run of `neg` days from its first day to its last + x - 1,
+    overlapping blocks merged."""
+    idx = np.flatnonzero(neg.fillna(False).values)
+    n = len(neg)
+    blocks, start, end = [], None, None
+    for i in idx:
+        if start is None or i > end:
+            if start is not None:
+                blocks.append((start, end))
+            start, end = i, i
+        end = max(end, min(i + x - 1, n - 1))
+    if start is not None:
+        blocks.append((start, end))
+    return blocks
+
+
+def block_mean(s, blocks):
+    """s with each block set to its mean (volume kept); blocks with a missing value are left alone."""
+    out, v = s.copy(), s.values
+    for a, b in blocks:
+        seg = v[a:b + 1]
+        if np.isfinite(seg).all():
+            out.iloc[a:b + 1] = seg.mean()
+    return out
 
 
 def load_evap(res_name):
@@ -362,6 +556,47 @@ def load_evap(res_name):
     evap['date'] = pd.to_datetime(evap['date'])
     evap_col = f'evap_{res_name}'
     return evap.set_index('date').rename(columns={'E_volume (m3)': evap_col})[[evap_col]]
+
+
+def load_diversion_gap_days(cols):
+    """{column: DatetimeIndex of days with no value in the site's raw download} (GAP_MISSING_DIVERSIONS)."""
+    sites = pd.read_csv(C.DIVERSION_PROC_DIR / "combined_diversion_sites.csv")
+    sites['col'] = [f"div_{int(s):04d}_{u}" for s, u in zip(sites['shortID'], sites['siteUse'])]
+    sites = sites.set_index('col')
+    days = pd.date_range(C.START_DATE, C.end_date())
+    out = {}
+    for c in cols:
+        if c not in sites.index:
+            print(f"WARNING: {c} not in combined_diversion_sites.csv; its gaps are not marked")
+            continue
+        r = pd.read_csv(C.DIVERSION_RAW_DIR / sites.at[c, 'siteFolder'] / sites.at[c, 'siteFile'])
+        r['date'] = pd.to_datetime(r['date'])
+        v = pd.to_numeric(r['discharge_cfs'], errors='coerce').groupby(r['date']).max()
+        out[c] = days[v.reindex(days).isna().values]
+        print(f"  {c}: {len(out[c])} unreported days marked missing")
+    return out
+
+
+def load_storage_evap(sites, days):
+    """Daily DRI evaporation (cfs, + = loss) per trigger reservoir: each DRI reservoir point goes to
+    its nearest trigger reservoir (all 38 match by name, 0.1-60 km apart: long reservoirs such as
+    Powell, Flaming Gorge and Navajo have distant points). Returns (DataFrame on days, {DRI: trigger})."""
+    import geopandas as gpd
+    ev = gpd.read_parquet(C.EVAP_RESERVOIRS_PATH).to_crs(C.PROJ_CRS)
+    ev['RES_NAME'] = ev['RES_NAME'].str.replace(' ', '_')
+    j = gpd.sjoin_nearest(ev[['RES_NAME', 'geometry']], sites[['name', 'geometry']])
+    j = j.drop_duplicates('RES_NAME')
+    out, match = {}, {}
+    for _, r in j.iterrows():
+        try:
+            e = load_evap(r['RES_NAME']).iloc[:, 0]
+        except FileNotFoundError:
+            print(f"  no evap file for {r['RES_NAME']}")
+            continue
+        e = e.groupby(level=0).sum().reindex(days) * (35.3146667 / 86400)   # m3/day -> cfs
+        out[r['name']] = e if r['name'] not in out else out[r['name']].add(e, fill_value=0)
+        match[r['RES_NAME']] = r['name']
+    return pd.DataFrame(out, index=days), match
 
 
 def load_inputs():
@@ -383,7 +618,10 @@ def load_inputs():
     flow = pd.read_parquet(C.STREAMFLOW_PATH)
     flow.index = pd.to_datetime(flow.index).normalize()
     flow = flow.rename(columns={c: C.fix_gage_id(c) for c in flow.columns})
-    inp['flow'] = C.fill_discharge_data(flow, col_names=flow.columns)
+    inp['flow'] = C.fill_discharge_data(flow, col_names=flow.columns, winter_method=FLOW_WINTER_FILL)
+    for g in NO_FILL_GAGES & set(flow.columns):
+        inp['flow'][g] = flow[g]
+        inp['flow'][f'{g}_filled'] = False
 
     dvrs = load_diversion_sites(basins.crs)
     inp['joined'] = gpd.sjoin(dvrs, basins, how="inner", predicate="within")
@@ -401,16 +639,81 @@ def load_inputs():
 
     dvrsFlow = pd.read_parquet(C.DIVERSIONS_PATH)
     dvrsFlow.index = pd.to_datetime(dvrsFlow.index)
+    for col, days in SMOOTH_DIVERSIONS.items():   # manual change 9 (CLAUDE.md)
+        if col in dvrsFlow.columns:
+            dvrsFlow[col] = dvrsFlow[col].rolling(days, center=True, min_periods=1).mean().where(
+                dvrsFlow[col].notna())
+        else:
+            print(f"note: SMOOTH_DIVERSIONS column {col} has no record")
     # dvrsFlow has no "transbasin" columns since we made them up: duplicate intrabasin ones
     trans = {col.replace('intrabasin', 'transbasin'): dvrsFlow[col]
              for col in dvrsFlow.columns if 'intrabasin' in col}
     inp['dvrsFlow'] = pd.concat([dvrsFlow, pd.DataFrame(trans)], axis=1)
 
     inp['brdf'] = load_usbr_natural_flows()
+    inp['div_gap_days'] = load_diversion_gap_days(GAP_MISSING_DIVERSIONS)
     inp['storage_sites'], inp['storage_dS'], inp['storage_has'] = load_storage()
+    if EVAP_IN_STORAGE:
+        # reservoir evaporation joins its trigger reservoir's storage change (after the noise smoothing,
+        # before routing): a storage drop that is only evaporation then nets to ~0 in natural flow
+        inp['storage_evap'], _ = load_storage_evap(inp['storage_sites'], inp['storage_dS'].index)
+        inp['storage_dS'] = inp['storage_dS'].add(inp['storage_evap'], fill_value=0)
 
     inp['basins'] = basins[~basins.index.isin(EXCLUDED_BASINS)]
+    inp['storage_dS_raw'] = inp['storage_dS'].copy()
+    inp['res_dist'] = (pd.read_csv(C.RES_GAGE_DIST_PATH, index_col=0, dtype={'reservoir': str})
+                       if C.RES_GAGE_DIST_PATH.exists() else pd.DataFrame())
+    inp['res_dist'].columns = [C.fix_gage_id(c) for c in inp['res_dist'].columns]
+    gp = gpd.read_parquet(C.GAGES_PATH).to_crs(C.PROJ_CRS)
+    inp['gage_points'] = pd.Series(gp.geometry.values, index=[C.fix_gage_id(i) for i in gp.index])
+    inp['res_qc_gage'] = storage_qc_gages(inp['storage_sites'], inp['basins'], inp['flow'].columns)
+    inp['res_transfers'] = transfer_reservoir_pairs(inp['storage_sites'], inp['dvrsFlow'].columns)
     return inp
+
+
+def transfer_reservoir_pairs(sites, div_cols):
+    """{reservoir: [diversion columns]}: interbasin/intrabasin intakes within PAIR_DIST_M of a trigger
+    reservoir (nearest one; its NHD polygon when the trigger point is within 500 m of one, else the
+    point). Intrabasin columns bring their transbasin (delivery) twin. Manual change 9, CLAUDE.md."""
+    import geopandas as gpd
+    m = pd.read_csv(C.DIVERSION_MASTER_CSV, dtype=str) if C.DIVERSION_MASTER_CSV.exists() else \
+        gpd.read_parquet(C.DIVERSION_MASTER_PARQUET).drop(columns='geometry')
+    m = m[m['siteUse'].isin(['interbasin', 'intrabasin'])].drop_duplicates('shortID')
+    pts = gpd.GeoSeries(gpd.points_from_xy(m.decLong.astype(float), m.decLat.astype(float)),
+                        crs=4326).to_crs(C.PROJ_CRS)
+    s = sites.to_crs(C.PROJ_CRS).reset_index(drop=True)
+    poly = gpd.read_parquet(C.RESERVOIRS_PATH).to_crs(C.PROJ_CRS).reset_index(drop=True)
+    near = gpd.sjoin_nearest(s[['geometry']], poly[['geometry']], distance_col='d')
+    near = near[~near.index.duplicated()]
+    shape = [poly.geometry[near.loc[i, 'index_right']] if near.loc[i, 'd'] < 500 else s.geometry[i]
+             for i in s.index]
+    shape = gpd.GeoSeries(shape, crs=C.PROJ_CRS)
+    pairs = {}
+    for (_, r), p in zip(m.iterrows(), pts):
+        d = shape.distance(p)
+        if d.min() > PAIR_DIST_M:
+            continue
+        col = f"div_{int(r['shortID']):04d}_{r['siteUse']}"
+        if col not in div_cols or col in SMOOTH_DIVERSIONS:
+            continue
+        cols = [col] + ([col.replace('intrabasin', 'transbasin')] if r['siteUse'] == 'intrabasin' else [])
+        pairs.setdefault(s.loc[d.idxmin(), 'name'], []).extend(c for c in cols if c in div_cols)
+    print(f"transfers paired with trigger reservoirs (<= {PAIR_DIST_M} m): "
+          + "; ".join(f"{k}: {','.join(c for c in v if 'transbasin' not in c)}" for k, v in pairs.items()))
+    return pairs
+
+
+def storage_qc_gages(sites, basins, flow_gages):
+    """Each trigger reservoir's nearest downstream gage: the smallest basin containing it among gages
+    with streamflow, not NO_NATURAL_FLOW. Its storage change is smoothed only there (NEG_SMOOTH_DAYS);
+    larger basins use that series as is. Basins run smallest first, so it is ready for them."""
+    b = basins[basins.index.isin(flow_gages) & ~basins.index.isin(list(NO_NATURAL_FLOW))]
+    out = {}
+    for _, r in sites.iterrows():
+        inside = b[b.contains(r.geometry)]
+        if len(inside):
+            out[r['name']] = inside['area_m2'].idxmin()
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -429,7 +732,10 @@ def naturalize_gage(gage, inp, nat_store):
     df = df.rename(columns={gage: 'Q_cms', f'{gage}_filled': 'Q_filled_cfs'})
     # make another column that you won't fill
     df['Q_unfilled_cfs'] = np.where(df['Q_filled_cfs'], np.nan, df['Q_cms']) * C.CMS_TO_CFS
-    df = C.fill_discharge_data(df, col_names=['Q_cms'])
+    if gage not in NO_FILL_GAGES:
+        df = C.fill_discharge_data(df, col_names=['Q_cms'], winter_method=FLOW_WINTER_FILL)
+    else:
+        df['Q_cms_filled'] = False
     df['Q_cfs'] = df['Q_cms'] * C.CMS_TO_CFS
 
     # irrigation efficiency for this basin
@@ -460,7 +766,7 @@ def naturalize_gage(gage, inp, nat_store):
     target_diversions = joined[joined['gage'] == gage]['siteID'].unique()
     target_evaps = evap_joined[evap_joined['gage'] == gage]['RES_NAME'].unique()
 
-    # trigger reservoirs (needed before the diversions for the transfer smoothing rule)
+    # trigger reservoirs
     bgeom = basins.loc[gage, 'geometry']
     sites = inp['storage_sites']
     res_names = sites[sites.within(bgeom)]['name'].tolist()
@@ -468,9 +774,6 @@ def naturalize_gage(gage, inp, nat_store):
     swing = sites.set_index('name')['swing_af'].fillna(capacity)
     rd['trigger_reservoirs'] = ';'.join(res_names)
     dS = inp['storage_dS'][res_names].reindex(df.index).fillna(0).sum(axis=1) if res_names else None
-    smooth = lambda s: s.rolling(TRANSFER_SMOOTH_DAYS, center=True,
-                                 min_periods=TRANSFER_SMOOTH_DAYS // 2 + 1).mean()
-    rd['transfer_smoothing'] = False
 
     # ---- diversions -> consumptive use ----
     if len(target_diversions) > 0:
@@ -489,11 +792,6 @@ def naturalize_gage(gage, inp, nat_store):
 
         if valid_cols:
             subset_dvrs = dvrsFlow[valid_cols].copy()
-            transfer_cols = [c for c in valid_cols if c.lower().endswith(TRANSFER_USES)
-                             and subset_dvrs[c].loc[df.index[0]:df.index[-1]].abs().sum() > 0]
-            if transfer_cols and dS is not None and dS.abs().sum() > 0:
-                subset_dvrs[transfer_cols] = subset_dvrs[transfer_cols].apply(smooth)
-                rd['transfer_smoothing'] = True
             cu_cols = []
             for col in valid_cols:
                 multiplier = 0
@@ -524,7 +822,9 @@ def naturalize_gage(gage, inp, nat_store):
 
     # ---- trigger reservoirs: storage change and evaporation ----
     if res_names:
-        df['storage_change_cfs'] = smooth(dS).fillna(0)
+        # routed to this gage (ROUTE_STORAGE); same-day sum kept in storage_change_raw_cfs
+        df['storage_change_cfs'], df['storage_change_raw_cfs'], rd['storage_routing'] = \
+            basin_storage_change(res_names, gage, df, inp)
 
     # natural flow before reservoir evaporation (weights for spreading it)
     q = df['Q_cfs'] - (df['Q_CU_cfs'] if 'Q_CU_cfs' in df.columns else 0)
@@ -535,7 +835,12 @@ def naturalize_gage(gage, inp, nat_store):
 
     # DRI evaporation only where the basin has a trigger reservoir; each water year's total is
     # spread over its days in proportion to the day's share of the year's natural flow
-    if res_names and len(target_evaps) > 0:
+    if EVAP_IN_STORAGE:
+        if res_names:
+            ev = inp['storage_evap'].reindex(columns=res_names).reindex(df.index)
+            df['evap_in_storage_cfs'] = ev.sum(axis=1, min_count=1)   # same day, + = loss (info only)
+            rd['evap_reservoirs'] = ';'.join(ev.columns[ev.notna().any()])
+    elif res_names and len(target_evaps) > 0:
         dfs = []
         for r in target_evaps:
             try:
@@ -572,9 +877,49 @@ def naturalize_gage(gage, inp, nat_store):
         df['Q_NAT2_cfs'] = df['Q_NAT_cfs']
     if res_names:
         df['Q_NAT2_cfs'] = df['Q_NAT2_cfs'] + df['storage_change_cfs']
+        # storage change QC at the reservoirs' nearest downstream gage (this one): volume-conserving
+        # NEG_SMOOTH_DAYS block mean of each such reservoir's storage change where natural flow here is
+        # <= 0, stored back for every larger basin; reservoirs QC'd upstream arrive already smoothed
+        own = [r for r in res_names if inp['res_qc_gage'].get(r) == gage] if NEG_SMOOTHING else []
+        rd['storage_qc_reservoirs'] = ';'.join(own)
+        if own:
+            neg = df['Q_NAT2_cfs'] <= 0
+            blocks = negative_blocks(neg, NEG_SMOOTH_DAYS)
+            for r in own:
+                v = inp['storage_dS'][r].reindex(df.index)
+                inp['storage_dS'].loc[df.index, r] = block_mean(v, blocks).values
+            sm = basin_storage_change(res_names, gage, df, inp)[0]
+            df['Q_NAT2_cfs'] = df['Q_NAT2_cfs'] + sm - df['storage_change_cfs']
+            df['storage_change_cfs'] = sm
+            # transfers taken out of these reservoirs: same blocks, same days (manual change 9)
+            tcols = [c for r in own for c in inp['res_transfers'].get(r, [])]
+            rd['transfers_smoothed'] = ';'.join(c for c in tcols if 'transbasin' not in c)
+            dv = inp['dvrsFlow']
+            days = df.index.intersection(dv.index)
+            for c in tcols:
+                old = dv[c].reindex(df.index)
+                new = block_mean(old, blocks)
+                dv.loc[days, c] = new.reindex(days).values
+                if c in df.columns:                  # the transfer is in this basin: update its terms
+                    use = next(u for u in useDict if c.lower().endswith(u))
+                    dcu = ((new - old) * useDict[use]).fillna(0)
+                    df[c] = new
+                    for k in (f'{c}_CU_cfs', f'{use}_cfs', 'Q_CU_cfs'):
+                        df[k] = df[k] + dcu
+                    df['Q_NAT_cfs'] = df['Q_NAT_cfs'] - dcu
+                    df['Q_NAT2_cfs'] = df['Q_NAT2_cfs'] - dcu
+            rd['storage_neg_days_smoothed'] = int(neg.sum())
+            rd['storage_days_changed'] = int(sum(b - a + 1 for a, b in blocks))
+            rd['neg_days_after_smoothing'] = int((df['Q_NAT2_cfs'] <= 0).sum())
     # Not floored at 0 (since 2026-12-14): negative values show where the terms don't balance (lagged
     # return flow above winter flow, storage noise) instead of adding water. Both columns are kept
     # for the outputs that read them; they are now equal.
+    # days a GAP_MISSING_DIVERSIONS record was not reported (filled as 0 by the gap fill): unknown
+    gap_days = [inp['div_gap_days'][c] for c in inp['div_gap_days'] if c in df.columns]
+    if gap_days:
+        miss = df.index.isin(pd.DatetimeIndex(np.concatenate([d.values for d in gap_days])))
+        df.loc[miss, ['Q_NAT_cfs', 'Q_NAT2_cfs']] = np.nan
+        rd['diversion_gap_days'] = int(miss.sum())
     df['nat2_water_balance_unclipped_cfs'] = df['Q_NAT2_cfs']
     df['nat2_water_balance_cfs'] = df['Q_NAT2_cfs']
     df['nat_method'] = 'water_balance'
@@ -870,8 +1215,9 @@ def fit_stats(obs, sim):
 
 # --------------------------------------------------------------------------
 def app_columns(df):
-    """Columns the app needs: anything with 'Q' plus consumptive use by type."""
-    cu_cols = [f'{t}_cfs' for t in list(USE_DICT) + ['evap', 'storage_change']]
+    """Columns the app needs: anything with 'Q' plus consumptive use by type, and the per-day method
+    (the app draws storage change only on water-balance days)."""
+    cu_cols = [f'{t}_cfs' for t in list(USE_DICT) + ['evap', 'storage_change']] + ['nat_method']
     return [col for col in df.columns if 'Q' in col or col in cu_cols]
 
 
@@ -898,7 +1244,8 @@ def basin_info_row(rd, area_km2):
             'irr_cu_factor': rd.get('irr_cu_factor'), 'glover_a_ft': rd.get('glover_a_ft'),
             'irrigated_km2': rd.get('irrigated_km2'), 'n_diversions': rd.get('n_diversions'),
             'inflow_gages': inflows, 'median_frac_in': np.median(frac_in) if frac_in else np.nan,
-            'nse_usbr': rd.get('nse'), 'pbias_usbr': rd.get('pbias')}
+            'nse_usbr': rd.get('nse'), 'pbias_usbr': rd.get('pbias'),
+            'wy_routing': rd.get('wy_routing', 0), 'wy_water_balance': rd.get('wy_water_balance', 0)}
 
 
 def main():

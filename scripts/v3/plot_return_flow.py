@@ -43,7 +43,10 @@ FT_TO_M = 0.3048
 # Yampa above Stagecoach Reservoir (short distance, fast), Uinta at Randlett (long distance, slow)
 GAGES = ["09237450", "09301500"]
 COLORS = ["#1f77b4", "#7570b3"]
-CU_ALPHA = 0.25   # consumptive use: shaded from 0 up to CU, under the diversion line
+CU_ALPHA = 0.18   # consumptive use: shaded from 0 up to CU, under the diversion line
+# Theme of usbr_median_hydrographs.py: 1.6 pt lines, grid #e8e8e8 0.7 pt, size-8 ticks,
+# size-9 axis labels, size-9.5 panel titles.
+LW, GRID = 1.6, "#e8e8e8"
 
 
 def kernel(a_ft):
@@ -86,25 +89,26 @@ def main():
         eff, a_ft = r["irr_cu_factor"], r["glover_a_ft"]
         d = irrigation_terms(gage, eff, a_ft).loc[start:end]
         h_cu = ax.fill_between(d.index, 0, d["cu"], color=color, alpha=CU_ALPHA, lw=0)
-        h_div, = ax.plot(d.index, d["div"], color=color, lw=1.8)
-        h_rf, = ax.plot(d.index, d["rf"], color=color, lw=1.8, ls=":")
+        h_div, = ax.plot(d.index, d["div"], color=color, lw=LW)
+        h_rf, = ax.plot(d.index, d["rf"], color=color, lw=LW, ls=":")
         ax.legend([h_div, h_cu, h_rf], ["irrigation diversion", "consumptive use", "return flow"],
-                  loc="upper left", fontsize=8.5, framealpha=0.9)
+                  loc="upper left", fontsize=8)
         name = r["name"].split(",")[0]
         ax.set_title(f"({chr(97 + i)}) {name} (USGS-{gage}): {a_ft * FT_TO_M:,.0f} m "
-                     f"({a_ft:,.0f} ft) irrigated land to stream", loc="left", fontsize=10.5)
+                     f"({a_ft:,.0f} ft) irrigated land to stream", loc="left", fontsize=9.5)
         ax.set_ylim(bottom=0)
-        ax.set_ylabel("Flow (cfs)")
+        ax.set_ylabel("Flow (cfs)", fontsize=9)
+        ax.tick_params(labelsize=8)
         ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _: f"{v:,.0f}"))
-        ax.grid(color="#e8e8e8")
+        ax.grid(color=GRID, lw=0.7)
         ax.set_axisbelow(True)
         if i < n - 1:
             ax.tick_params(labelbottom=False)
 
         k = kernel(a_ft)
-        axk.plot(lag_days, k * 100, color=color, lw=1.8, label=name)
+        axk.plot(lag_days, k * 100, color=color, lw=LW, label=name)
         axk.annotate(f"peak {lag_days[k.argmax()]} d", (lag_days[k.argmax()], k.max() * 100),
-                     xytext=(6, 2), textcoords="offset points", fontsize=8.5, color=color)
+                     xytext=(6, 2), textcoords="offset points", fontsize=8, color=color)
         print(f"{gage}  eff {eff:.3f}  a {a_ft:.0f} ft  WY{args.wy}: diversion {d['div'].mean():.1f}, "
               f"CU {d['cu'].mean():.1f}, return flow {d['rf'].mean():.1f} cfs (mean); "
               f"kernel peak day {k.argmax()}")
@@ -112,14 +116,15 @@ def main():
     axes[-1].set_xlim(start, end)
     axes[-1].xaxis.set_major_locator(mdates.MonthLocator())
     axes[-1].xaxis.set_major_formatter(mdates.DateFormatter("%b"))
-    axes[-1].set_xlabel(f"Water year {args.wy}")
+    axes[-1].set_xlabel(f"Water year {args.wy}", fontsize=9)
 
     axk.set_xlim(0, 365)
     axk.set_ylim(bottom=0)
-    axk.set_xlabel("Days after water is applied")
-    axk.set_ylabel("Share returned per day (%)")
-    axk.set_title(f"({chr(97 + n)}) Glover return-flow response", loc="left", fontsize=10.5)
-    axk.grid(color="#e8e8e8")
+    axk.set_xlabel("Days after water is applied", fontsize=9)
+    axk.set_ylabel("Share returned per day (%)", fontsize=9)
+    axk.set_title(f"({chr(97 + n)}) Glover return-flow response", loc="left", fontsize=9.5)
+    axk.grid(color=GRID, lw=0.7)
+    axk.tick_params(labelsize=8)
     axk.set_axisbelow(True)
 
     out = args.out or OUT_DIR / f"return_flow_wy{args.wy}.png"

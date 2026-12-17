@@ -22,15 +22,30 @@ the UCRB, a storage record after WY1980, and capacity > MIN_CAPACITY_AF. The tab
 and update_inputs.py --only storage re-downloads the records of the sites in it every run
 (update_storage). Reservoirs are located by the station point each API reports.
 
-QC (qc_storage), worked out in scripts/v3/cdss_storage_poc.py and applied to every source:
+QC (qc_storage; reworked 2026-12-15, tests in the session of that date on Navajo, Upper Blue, Yamcolo):
+  CDSS partial days (< 75% of the year's usual number of readings) dropped at download;
   capacity = capacity() (robust maximum, stored in the site table); NaN outside [0, 1.05 x capacity];
-  Hampel filter (NaN when > 5 robust SDs and > 2% of capacity from the HAMPEL_WINDOW-day centered
-  median, or > HAMPEL_CAP_FRAC of capacity from it whatever the SD; readings with < 3 neighbours in the
-  window are kept);
-  NaN for water years stuck at 0; NaN for excursions that jump > 15% of capacity and back within
-  60 days; CDSS partial days (< 75% of the year's usual number of readings) dropped at download.
-storage_change_cfs: QC'd storage, gap fill (FILL_WINTER_DAYS / FILL_SUMMER_DAYS), daily difference in
-cfs (+ = filling); naturalize.py applies a 15-day centered mean (STORAGE_SMOOTH_DAYS).
+  NaN for water years stuck at 0;
+  USBR sites: day-to-day changes replaced by USBR's published delta storage (HydroData datatype 47,
+  C.STORAGE_DS_PATH) where it exists (apply_delta_storage). It equals the storage difference except at
+  level shifts USBR has removed (Navajo 2021-10-01: storage -47,500 af, delta storage -519 af). 35 of
+  the 42 USBR sites publish it; the C-BT / east-slope ids (100xxx) do not;
+  excursions (drop_excursions): a jump between consecutive readings, measured from the local rate (the
+  31-reading centered median jump), beyond the EXC_QUANTILE quantile of the site's own jumps, that
+  comes back (opposite jump EXC_RETURN_RATIO x) within EXC_MAX_DAYS with storage held at the offset in between
+  (plateau test, from the day the step is complete); same-sign jumps on consecutive readings are
+  merged; two passes;
+  zero dropouts: runs of exact 0 entered straight from > 10% of capacity are NaN;
+  level shifts: a one-day step with no return, > 10 x that threshold and > 10% of capacity, is taken
+  out (later storage shifted), e.g. Strawberry 1985-05-17 (+318,926 af, the pools joining).
+  Until 2026-12-15: a Hampel filter (31-day median, 5 MAD / 2-5% of capacity) and excursions of
+  > 15% of capacity. Dropped: the Hampel filter missed multi-day bumps (they raise their own
+  threshold), deleted real fast drawdowns next to gaps (Upper Blue emptying in Oct-Nov 2023) and
+  trimmed real short swings at small reservoirs; capacity-based excursions missed most spikes.
+storage_change_cfs: QC'd storage, every gap inside the record linearly interpolated, daily difference
+in cfs (+ = filling). No smoothing here; naturalize.py smooths only where natural flow is <= 0.
+storage_present: days that count as having storage for the water-year coverage rules (the old gap
+fill limits, FILL_WINTER_DAYS / FILL_SUMMER_DAYS), so long gaps still mark years as missing.
 median_annual_swing: median water-year max - min storage, naturalize.py's reservoir-size test.
 """
 import argparse
@@ -56,17 +71,59 @@ CDSS_DIVISIONS = (4, 5, 6, 7)                # Colorado water divisions in the U
 MIN_CAPACITY_AF = 1000
 CAPACITY_QUANTILE = 0.999                    # capacity of records without a 180-day water year
 MERGE_DIST_M = 10_000                        # same reservoir in two catalogs: shared name token + distance
-SMOOTH_DAYS = 1                              # centered mean of storage before differencing; 1 = none (was 30 until 2026-12-14)
-# gap fill, as for streamflow but looser in summer: storage changes slowly, and early USBR records
-# (before ~2004) have one or two readings a month; winter gaps cover CDSS telemetry shut off when ice
-# forms (Upper Blue: mid-November to late May)
-# Hampel window and threshold cap (2026-12-14; was 7 days, uncapped). A 7-day window of noisy winter
-# telemetry set its own threshold near the whole capacity (Yamcolo 2010: readings swinging
-# 6,000-9,000 af on a 9,844 af reservoir passed), and sparse winter readings had < 3 neighbours
-# and were never tested. The cap also removes some real short swings (Crystal's hydropower
-# re-regulation, Willow Creek pumping); the 15-day storage mean in naturalize.py makes that minor.
-HAMPEL_WINDOW = 31
-HAMPEL_CAP_FRAC = 0.05
+USBR_DS_DATATYPE = 47                        # HydroData "change in reservoir storage for period" (af)
+# excursions (drop_excursions): jump quantile, return window, local-rate window (readings). 0.975 from
+# tests at 0.95 / 0.975 / 0.99: 0.99 missed Upper Blue's recent spikes (its bad early-1990s telemetry
+# makes the tail heavy), 0.95 removed many small real Yamcolo wiggles.
+# Excursion test switch: off 2026-12-16 (to troubleshoot with the unfiltered dS in the app), back on
+# 2026-12-17 and made strict (Will): jump quantile 0.975 -> 0.95, return window 60 -> 15 days (Will: removes the Yamcolo winter excursions; 3 left some), return
+# size 0.5-2x -> 1/3-3x, plateau 0.5-1.5x on 80% -> 0.33-2x on 70% of readings. Removes more storage
+# noise, at the cost of some real small wiggles (Yamcolo). Level shifts keep the 0.975 threshold.
+DROP_EXCURSIONS = True
+EXC_QUANTILE = 0.95
+EXC_MAX_DAYS = 15
+EXC_RETURN_RATIO = (1 / 3, 3.0)
+EXC_PLATEAU = (0.33, 2.0, 0.7)              # lo, hi (x jump size), fraction of readings
+EXC_LOCAL_WINDOW = 31
+LEVEL_SHIFT_QUANTILE = 0.975
+LEVEL_RETURN_READINGS = 5       # a step returning within this many readings (across a gap) is a dropout
+# USBR delta storage values beyond this fraction of capacity in one day are errors (Crawford 2009-01:
+# +1,118,475 and +16,067,428 af on days without storage; also Fruitgrowers, Rifle Gap, Jackson Gulch)
+DS_MAX_CAP_FRAC = 0.25
+# one-sided level shifts (remove_level_shifts) and zero dropouts (drop_zero_dropouts)
+LEVEL_SHIFT_MULT = 10
+LEVEL_SHIFT_CAP_FRAC = 0.10
+ZERO_DROP_FRAC = 0.10
+# Coverage only (storage_present): a gap counts as present when <= these days (Oct-Apr / May-Sep), as
+# the gap fill did until 2026-12-15. Early USBR records (before ~2004) have one or two readings a
+# month; winter gaps cover CDSS telemetry shut off when ice forms (Upper Blue: mid-November to late May).
+# Hand-made list of bad storage periods (2026-12-17, Will): readings blanked before any other QC, so
+# storage_change_cfs interpolates across them. Keyed by site name (storage_reservoirs.csv).
+# Cascade Reservoir (Electra Lake): the record returns from a 2015-11-13..12-04 gap 17,188 af lower
+# (21,797 -> 4,609 af), sits at ~4,300-4,900 af with no spring fill in 2016-18 (exactly 4,590 af
+# Jan-Mar 2016), and jumps back +12,759 af on 2019-02-07/08. No release reached the Animas: Durango
+# minus Tall Timber (Tacoma powerhouse between them) was 75 cfs vs 77 median in other years, where a
+# real drawdown would add ~320 cfs. Level-shift removal took out the 2019 jump but not the drop
+# (across a gap), which gave Animas at Durango Q_NAT2 of -75 to -119 cfs on 22 days.
+BAD_PERIODS = {
+    'Cascade Reservoir': [('2015-11-13', '2019-02-08')],
+    # Steamboat Lake: 22,196 af (2020-10-06) -> 14,655 af after a 17-day gap, then +7,795 af back on
+    # 2021-05-22/23 (consecutive days, removed as a level shift, so only the drop was kept). Elk River nr
+    # Milner stayed 76-84 cfs (a release would add ~220 cfs); usual fall drawdown 200-1,200 af.
+    'Steamboat Lake': [('2020-10-07', '2021-05-22')],
+}
+# Hand-made list of known level shifts (2026-12-17, Will): {site: [first reading on the new datum]}.
+# The step from the last reading before that day (less the local rate, KNOWN_SHIFT_RATE_READINGS
+# median daily change before it, times the days between) is taken out of every EARLIER reading, so the
+# current record keeps its values (shifting the later part can push it past the 1.05 x capacity range
+# test). For steps across gaps, which remove_level_shifts does not test (consecutive days only).
+# New Fork Lake 2013-11-19: 13,105 af (11-15) -> 6,819 af across a 3-day gap, then the usual winter rise;
+# New Fork River nr Big Piney (between the lake and La Barge) stayed 310-365 cfs (a real release would
+# add ~790 cfs); Green River nr La Barge Q_NAT2 went to -260 cfs.
+KNOWN_LEVEL_SHIFTS = {
+    'New Fork Lake': ['2013-11-19'],
+}
+KNOWN_SHIFT_RATE_READINGS = 15
 FILL_WINTER_DAYS = 200
 FILL_SUMMER_DAYS = 30
 TIMEOUT = 300
@@ -133,8 +190,9 @@ def utdwr_catalog():
 # --------------------------------------------------------------------------
 # Record downloads (daily storage, af)
 # --------------------------------------------------------------------------
-def fetch_usbr(site_id):
-    r = requests.get(f"{USBR_URL}/{site_id}/csv/17.csv", timeout=TIMEOUT)
+def fetch_usbr(site_id, datatype=17):
+    """HydroData daily series: 17 = storage (af), USBR_DS_DATATYPE = delta storage (af/day)."""
+    r = requests.get(f"{USBR_URL}/{site_id}/csv/{datatype}.csv", timeout=TIMEOUT)
     r.raise_for_status()
     if not r.text.startswith("datetime"):
         raise ValueError("not a HydroData CSV")
@@ -192,20 +250,21 @@ def fetch_wyseo(dataset):
 FETCH = {"usbr": fetch_usbr, "cdss": fetch_cdss, "utdwr": fetch_utdwr, "wyseo": fetch_wyseo}
 
 
-def raw_path(source, site_id):
-    return C.STORAGE_RAW_DIR / f"{source}_{re.sub(r'[^A-Za-z0-9_.-]', '_', str(site_id))}.csv"
+def raw_path(source, site_id, suffix=""):
+    return C.STORAGE_RAW_DIR / f"{source}_{re.sub(r'[^A-Za-z0-9_.-]', '_', str(site_id))}{suffix}.csv"
 
 
-def download(source, site_id, use_cache=False):
-    """Daily storage (af) of one station; cached copy on failure (or when use_cache)."""
-    path = raw_path(source, site_id)
+def download(source, site_id, use_cache=False, delta=False):
+    """Daily storage (af) of one station, or with delta=True USBR's delta storage (af/day,
+    raw file usbr_<id>_ds.csv); cached copy on failure (or when use_cache). None when there is none."""
+    path = raw_path(source, site_id, "_ds" if delta else "")
     if not (use_cache and path.exists()):
         try:
-            s = FETCH[source](site_id)
+            s = FETCH[source](site_id, USBR_DS_DATATYPE) if delta else FETCH[source](site_id)
             s = s[~s.index.duplicated(keep="last")].sort_index()
             s.rename("storage_af").rename_axis("date").to_csv(path)
         except Exception as e:
-            print(f"  storage download failed for {source} {site_id}: {e}"
+            print(f"  storage download failed for {source} {site_id}{' delta storage' if delta else ''}: {e}"
                   + ("; using cached copy" if path.exists() else ""))
     if not path.exists():
         return None
@@ -237,65 +296,220 @@ def capacity(s):
     return float(a95[a95 <= 2 * a95.median()].max())
 
 
-def _drop_excursions(t, cap, jump_frac=0.15, max_days=60):
-    """NaN between a jump (> jump_frac x capacity) and a later opposite jump of similar size
-    (0.5-2x) within max_days: a dropout or level shift that comes back."""
-    d = t.dropna().diff()
-    jumps = d[d.abs() > jump_frac * cap]
-    bad = pd.Series(False, index=t.index)
-    used = set()
-    for i, (day, size) in enumerate(jumps.items()):
-        if day in used:
+def apply_delta_storage(t, ds, cap=None):
+    """Storage rebuilt from USBR's delta storage: each run of days with a change (delta storage,
+    else the difference of the QC'd storage t) is integrated from the storage the day before the run
+    (or the run's first reading). Removes level shifts USBR left out of delta storage. Days without
+    any change keep t."""
+    ds = ds.reindex(t.index)
+    if cap is not None:
+        ds = ds.where(ds.abs() <= DS_MAX_CAP_FRAC * cap)
+    d = ds.where(ds.notna(), t.diff())
+    ok = d.notna()
+    out = t.copy()
+    run = (ok != ok.shift()).cumsum()
+    for _, idx in d[ok].groupby(run[ok]).groups.items():
+        start = idx[0]
+        prev = start - pd.Timedelta(days=1)
+        if prev in t.index and pd.notna(t.loc[prev]):
+            anchor = t.loc[prev]
+        elif pd.notna(t.loc[start]):
+            anchor = t.loc[start] - d.loc[start]
+        else:
             continue
-        for day2, size2 in jumps.iloc[i + 1:].items():
+        out.loc[idx] = anchor + d.loc[idx].cumsum().values
+    return out
+
+
+def _plateau(e, day, day2, size, offset0=None, lo=0.5, hi=1.5, frac=0.8):
+    """Between two jumps, storage stays offset from the local rate by about the jump: the running sum
+    of the jump anomalies (starting at offset0 on `day`, the step's last day) is lo..hi x size on
+    >= frac of the readings up to the day before the return."""
+    seg = e.loc[day:day2 - pd.Timedelta(days=1)]
+    c = (seg.cumsum() - seg.iloc[0] + (seg.iloc[0] if offset0 is None else offset0)) / size
+    return c.between(lo, hi).mean() >= frac
+
+
+def _excursions(t, q=EXC_QUANTILE, max_days=EXC_MAX_DAYS, thr=None):
+    """Days of t inside excursions (see module docstring) and the jump threshold used."""
+    d = t.dropna().diff().dropna()
+    bad = pd.Series(False, index=t.index)
+    if len(d) < EXC_LOCAL_WINDOW:
+        return bad, thr
+    # jump relative to the local rate, so sustained real filling or drawdown is not a jump
+    e = d - d.rolling(EXC_LOCAL_WINDOW, center=True, min_periods=5).median()
+    thr = e.abs().quantile(q) if thr is None else thr
+    big = e[e.abs() > thr]
+    # same-sign jumps on consecutive readings are one step: (start day) -> (size, last day)
+    pos = pd.Series(np.arange(len(e)), index=e.index)
+    jumps, start, total, prev = {}, None, 0.0, None
+    for day, v in big.items():
+        if prev is not None and pos[day] == pos[prev] + 1 and np.sign(v) == np.sign(total):
+            total += v
+        else:
+            if start is not None:
+                jumps[start] = (total, prev)
+            start, total = day, v
+        prev = day
+    if start is not None:
+        jumps[start] = (total, prev)
+    days = list(jumps)
+    used = set()
+    for i, day in enumerate(days):
+        size, last1 = jumps[day]
+        if day in used or bad.loc[day]:
+            continue
+        for day2 in days[i + 1:]:
             if (day2 - day).days > max_days:
                 break
-            if np.sign(size2) != np.sign(size) and 0.5 <= -size2 / size <= 2:
-                bad.loc[day:day2 - pd.Timedelta(days=1)] = True
+            size2, last2 = jumps[day2]
+            if day2 in used:
+                continue
+            # plateau tested from the day the first step is complete
+            if (np.sign(size2) != np.sign(size) and EXC_RETURN_RATIO[0] <= -size2 / size <= EXC_RETURN_RATIO[1]
+                    and _plateau(e, last1, day2, size, e.loc[day:last1].sum(), *EXC_PLATEAU)):
+                bad.loc[day:last2 - pd.Timedelta(days=1)] = True   # until the return is complete
                 used.update([day, day2])
                 break
+    return bad, thr
+
+
+def drop_excursions(t):
+    """t with excursions set NaN: one pass, then a second on the cleaned, interpolated series with the
+    same threshold (catches steps left behind when a pair was matched first)."""
+    bad, thr = _excursions(t)
+    if thr is None:
+        return t
+    t1 = t.where(~bad).interpolate(method="time", limit_area="inside").where(t.notna() | bad)
+    bad2, _ = _excursions(t1, thr=thr)
+    return t.where(~(bad | bad2))
+
+
+def drop_zero_dropouts(t, cap, frac=ZERO_DROP_FRAC):
+    """NaN for runs of exact-zero readings entered straight from > frac x capacity (a sensor dropping
+    out, e.g. Williams Fork May-Sep 2010); a reservoir that empties passes through small values."""
+    v = t.dropna()
+    zero = v == 0
+    run = (zero != zero.shift()).cumsum()
+    bad = pd.Series(False, index=t.index)
+    for _, idx in v[zero].groupby(run[zero]).groups.items():
+        before = v[v.index < idx[0]]
+        if len(before) and before.iloc[-1] > frac * cap:
+            bad.loc[idx] = True
     return t.where(~bad)
 
 
-def qc_storage(s, cap=None):
-    """QC'd daily storage (af) on a daily index from WY1980 on."""
+def remove_level_shifts(t, cap, thr=None):
+    """Storage after a one-day step that does not come back within EXC_MAX_DAYS (a record join or datum change, e.g.
+    Strawberry 1985-05-17 +318,926 af) shifted so the step's day changes at the local rate. A step is
+    a change between readings on consecutive days whose departure from the local rate is
+    > LEVEL_SHIFT_MULT x the LEVEL_SHIFT_QUANTILE jump threshold and > LEVEL_SHIFT_CAP_FRAC x capacity.
+    Returns (storage, list of (day, step af))."""
+    v = t.dropna()
+    d = v.diff()
+    gap = v.index.to_series().diff().dt.days
+    e = d - d.rolling(EXC_LOCAL_WINDOW, center=True, min_periods=5).median()
+    thr = e.abs().quantile(LEVEL_SHIFT_QUANTILE) if thr is None else thr
+    steps = e[(gap == 1) & (e.abs() > LEVEL_SHIFT_MULT * thr) & (e.abs() > LEVEL_SHIFT_CAP_FRAC * cap)]
+    # a step that comes back by at least half within EXC_MAX_DAYS is an excursion, left to
+    # drop_excursions (2026-12-17: shifting one side of a spike left a permanent offset, Yamcolo 2020-03),
+    # and so is a step that undoes one within EXC_MAX_DAYS before it (the return side of such a spike).
+    # A step that comes back only across a gap, within the next LEVEL_RETURN_READINGS readings, is a
+    # dropout before the gap (Yamcolo 2010-01-07: 6,010 -> 1,397 af, record resumes near 7,500 in March):
+    # its readings are blanked, not shifted (shifting kept the recovery as a fake ~6,000 af gain).
+    pos = pd.Series(np.arange(len(e)), index=e.index)
+    keep, blank = [], []
+    for day, step in steps.items():
+        sg, i = np.sign(step), pos[day]
+        after = e.loc[day + pd.Timedelta(days=1):day + pd.Timedelta(days=EXC_MAX_DAYS)]
+        before = e.loc[day - pd.Timedelta(days=EXC_MAX_DAYS):day - pd.Timedelta(days=1)][::-1]
+        nxt = e.iloc[i + 1:i + 1 + LEVEL_RETURN_READINGS]
+        prv = e.iloc[max(i - LEVEL_RETURN_READINGS, 0):i][::-1]
+        back = lambda x: (sg * x.cumsum() <= -0.5 * abs(step))
+        if back(after).any() or back(before).any() or back(prv).any():
+            continue
+        r = back(nxt)
+        if r.any():
+            blank.append((day, r.idxmax()))      # readings from the step to before the return
+        else:
+            keep.append(day)
+    steps = steps.loc[keep]
+    for a, b in blank:
+        t = t.copy()
+        t.loc[a:b - pd.Timedelta(days=1)] = np.nan
+    out = t.copy()
+    for day, step in steps.items():
+        out.loc[day:] = out.loc[day:] - step
+    return out, [(day, float(step)) for day, step in steps.items()]
+
+
+def apply_known_level_shifts(t, shift_days, n=KNOWN_SHIFT_RATE_READINGS):
+    """Remove hand-listed level shifts (KNOWN_LEVEL_SHIFTS) by shifting the readings before each one."""
+    for day in shift_days:
+        day = pd.Timestamp(day)
+        before = t.loc[:day - pd.Timedelta(days=1)].dropna()
+        after = t.loc[day:].dropna()
+        if before.empty or after.empty:
+            continue
+        rate = before.diff().tail(n).median()
+        gap = (after.index[0] - before.index[-1]).days
+        step = after.iloc[0] - before.iloc[-1] - (rate if pd.notna(rate) else 0.0) * gap
+        t = t.copy()
+        t.loc[:day - pd.Timedelta(days=1)] += step
+    return t
+
+
+def qc_storage(s, cap=None, ds=None):
+    """QC'd daily storage (af) on a daily index from WY1980 on. ds: USBR delta storage (af/day)."""
     days = pd.date_range(C.START_DATE, C.end_date())
     s = s.reindex(days)
+    for a, b in BAD_PERIODS.get(s.name, []):
+        s = s.copy()
+        s.loc[a:b] = np.nan
     cap = capacity(s) if cap is None else cap
     t = s.where(s.between(0, 1.05 * cap))
-    med = t.rolling(HAMPEL_WINDOW, center=True, min_periods=3).median()
-    mad = (t - med).abs().rolling(HAMPEL_WINDOW, center=True, min_periods=3).median()
-    # readings with < 3 neighbours in the window (monthly / semi-monthly early USBR records) can't be
-    # tested and are kept
-    thr = np.minimum(np.maximum(5 * 1.4826 * mad.fillna(0), 0.02 * cap), HAMPEL_CAP_FRAC * cap)
-    t = t.where(med.isna() | ((t - med).abs() <= thr))
-    stuck = t.groupby(wy(t.index)).transform(lambda x: x.notna().any() and (x.dropna() == 0).all())
+    t = apply_known_level_shifts(t, KNOWN_LEVEL_SHIFTS.get(s.name, []))
+    stuck =t.groupby(wy(t.index)).transform(lambda x: x.notna().any() and (x.dropna() == 0).all())
     t = t.where(~stuck.astype(bool))
-    return _drop_excursions(t, cap)
+    t = drop_zero_dropouts(t, cap)
+    if ds is not None and ds.notna().any():
+        t = apply_delta_storage(t, ds.reindex(days), cap)
+    # level shifts before excursions (2026-12-17): blanking excursion days changed which steps were
+    # found (and could leave one side of a paired step), so the net storage change moved; now the
+    # excursion test only blanks days, which storage_change_cfs interpolates: volume unchanged
+    t = remove_level_shifts(t, cap)[0]
+    if DROP_EXCURSIONS:
+        t = drop_excursions(t)
+    return t
 
 
-def median_annual_swing(s, cap=None, min_frac=0.8):
-    """Median over water years (>= min_frac of days present) of max - min storage (af), from the
-    same QC'd, gap-filled storage as storage_change_cfs. NaN when no water year qualifies."""
-    t = qc_storage(s, cap)
-    t = C.fill_discharge_data(t.rename("s").to_frame(), ("s",), winter_max_days=FILL_WINTER_DAYS,
-                              summer_max_days=FILL_SUMMER_DAYS)["s"]
+def _limited_fill(t):
+    return C.fill_discharge_data(t.rename("s").to_frame(), ("s",), winter_max_days=FILL_WINTER_DAYS,
+                                 summer_max_days=FILL_SUMMER_DAYS)["s"]
+
+
+def storage_present(s, cap=None, ds=None, t=None):
+    """Days with a storage change for the coverage rules: QC'd storage with gaps filled only up to
+    FILL_WINTER_DAYS (Oct-Apr) / FILL_SUMMER_DAYS (May-Sep), present on the day and the day before."""
+    f = _limited_fill(qc_storage(s, cap, ds) if t is None else t)
+    return f.notna() & f.shift(1).notna()
+
+
+def median_annual_swing(s, cap=None, min_frac=0.8, ds=None, t=None):
+    """Median over water years (>= min_frac of days present under the limited fill) of max - min
+    storage (af). NaN when no water year qualifies."""
+    t = _limited_fill(qc_storage(s, cap, ds) if t is None else t)
     w = wy(t.index)
     ok = t.notna().groupby(w).mean() >= min_frac
     sw = (t.groupby(w).max() - t.groupby(w).min())[ok]
     return float(sw.median()) if len(sw) else np.nan
 
 
-def storage_change_cfs(s, cap=None):
-    """Daily storage change (cfs, + = filling): QC, gap fill (C.fill_discharge_data:
-    Oct-Apr gaps <= FILL_WINTER_DAYS, May-Sep gaps <= FILL_SUMMER_DAYS), SMOOTH_DAYS centered
-    mean when > 1, daily difference. NaN where there is no storage."""
-    t = qc_storage(s, cap)
-    t = C.fill_discharge_data(t.rename("s").to_frame(), ("s",), winter_max_days=FILL_WINTER_DAYS,
-                              summer_max_days=FILL_SUMMER_DAYS)["s"]
-    if SMOOTH_DAYS > 1:
-        t = t.rolling(SMOOTH_DAYS, center=True, min_periods=SMOOTH_DAYS // 2).mean()
-    return t.diff() / 1.98347
+def storage_change_cfs(s, cap=None, ds=None, t=None):
+    """Daily storage change (cfs, + = filling): QC (qc_storage, or the QC'd storage t), every gap
+    inside the record linearly interpolated, daily difference. NaN outside the record."""
+    t = qc_storage(s, cap, ds) if t is None else t
+    return t.interpolate(method="time", limit_area="inside").diff() / 1.98347
 
 
 # --------------------------------------------------------------------------
@@ -431,22 +645,29 @@ def update_storage(use_cache=False):
     Several site ids of one source are combined (first non-missing value)."""
     C.STORAGE_RAW_DIR.mkdir(parents=True, exist_ok=True)
     sites = pd.read_csv(C.STORAGE_SITES_PATH, dtype={"site_ids": str})
-    cols = {}
+    cols, dcols = {}, {}
     for _, r in sites.iterrows():
-        s = None
+        s, ds = None, None
         for sid in str(r.site_ids).split(";"):
             x = download(r.source, sid, use_cache=use_cache)
             if x is not None:
                 s = x if s is None else s.combine_first(x)
+            if r.source == "usbr":
+                y = download(r.source, sid, use_cache=use_cache, delta=True)
+                if y is not None:
+                    ds = y if ds is None else ds.combine_first(y)
         if s is None:
             print(f"  storage: no record for {r['name']}")
             continue
         cols[r["name"]] = s
-    df = pd.DataFrame(cols).sort_index()
-    df = df[~df.index.duplicated()].asfreq("D")
-    df.index.name = "date"
-    df.to_parquet(C.STORAGE_PATH)
-    print(f"storage: {df.shape[1]} of {len(sites)} reservoirs written to {C.STORAGE_PATH}")
+        if ds is not None:
+            dcols[r["name"]] = ds
+    for out, c, what in ((C.STORAGE_PATH, cols, "storage"), (C.STORAGE_DS_PATH, dcols, "USBR delta storage")):
+        df = pd.DataFrame(c).sort_index()
+        df = df[~df.index.duplicated()].asfreq("D")
+        df.index.name = "date"
+        df.to_parquet(out)
+        print(f"storage: {what} of {df.shape[1]} of {len(sites)} reservoirs written to {out}")
 
 
 if __name__ == "__main__":

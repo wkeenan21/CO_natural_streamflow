@@ -57,7 +57,7 @@ lfs = 11
 tfs = 14
 xdim = 12  # Slightly widened for a 2x2 grid
 ydim = 12  # Height expanded for 2 rows
-year = 2000
+year = 2020
 
 # Load shared spatial data once
 gages = gpd.read_parquet(rf"{cwd}\shiny-app\ucol_natural\spatial_data\all_UCOL_gages.parquet").to_crs(epsg=4326)
@@ -84,15 +84,21 @@ def read_nat(gage):
     return d.set_index(pd.to_datetime(d['date'])).drop(columns='date')
 
 
+def read_app(gage):
+    """The app's timeseries (observed = Q_unfilled_cfs, natural = Q_NAT2_cfs)."""
+    d = pd.read_parquet(os.path.join(appDir, f'{gage}.parquet'))
+    return d.set_index(pd.to_datetime(d['date'])).drop(columns='date')
+
+
 # =============================================================
 # DATA PREPARATION: DIVERSION (Panels A & B)
 # =============================================================
 gage_div = '09346400'
 start_div = f'{year - 1}-10-01'
-end_div = f'{year}-10-01'
+end_div = f'{year}-09-30'
 
-df_div = read_nat(gage_div)
-df_div = df_div.loc[start_div:end_div]
+# Everything as the app shows it: observed, natural flow, and consumptive use (negative) by type.
+df_div = read_app(gage_div).loc[start_div:end_div]
 name_div = name_dict.get(gage_div, gage_div)
 
 target_gage_div = gages.loc[[gage_div]] if gage_div in gages.index else gages[gages['gage'] == gage_div]
@@ -141,29 +147,70 @@ outflow_gage_3857 = outflow_gage_pt.to_crs(crs_3857)
 inflow_gages_3857 = inflow_gages_pts.to_crs(crs_3857)
 largest_res_3857 = largest_res.to_crs(crs_3857)
 
-df_out = read_nat(outflowgage)
-df_out = df_out.loc[start_res:end_res]
+df_out = read_app(outflowgage).loc[start_res:end_res]
 
-greens = cm.get_cmap('Greens')(np.linspace(0.4, 0.85, len(igages)))
-color_dict = dict(zip(igages, greens))
+# The below-reservoir method (naturalize.reservoir_naturalize): each inflow gage's natural flow
+# (Q_NAT2, as the app shows it) is Muskingum-routed to the outlet, and
+#     Q_NAT2(outlet) = sum(routed inflows) / frac_in
+# so ungaged inflow = Q_NAT2(outlet) - sum(routed inflows) = sum(routed) * (1/frac_in - 1).
+# Routing the full record, then cutting the water year, matches the pipeline (< 0.05 cfs).
+import sys
+sys.path.insert(0, os.path.join(appcwd, 'pipeline'))
+from naturalize import route_streamflow_muskingum_cfs  # noqa: E402
 
-inflow_dfs = {}
-inflow_sum = pd.Series(0.0, index=df_out.index)
+dm = pd.read_csv(os.path.join(appcwd, 'spatial_data', 'dist_matrix.csv'), dtype={'gage': str}).set_index('gage')
+fdf = pd.read_csv(os.path.join(pipeDataDir, 'frac_in.csv'), dtype={'gage': str})
+fdf['gage'] = fdf['gage'].apply(fix_gage_id)
+frac_in = fdf.loc[(fdf['gage'] == outflowgage) & (fdf['water_year'] == year), 'frac_in'].iloc[0]
 
-for g_id in igages:
-    inflow_file = os.path.join(natFullDir, f"{g_id}.parquet")
-    if os.path.exists(inflow_file):
-        df_in = read_nat(g_id).loc[start_res:end_res]
-        inflow_dfs[g_id] = df_in
-        inflow_sum = inflow_sum.add(df_in['Q_NAT2_cfs'], fill_value=0)
-
-ungaged_inflow = df_out['Q_NAT2_cfs'] - inflow_sum
+inflow_routed = pd.DataFrame({
+    g: route_streamflow_muskingum_cfs(read_app(g)['Q_NAT2_cfs'], g, outflowgage, dm).loc[start_res:end_res]
+    for g in igages})
+routed_sum = inflow_routed.sum(axis=1, skipna=False)
+ungaged_inflow = df_out['Q_NAT2_cfs'] - routed_sum
+check = (routed_sum / frac_in - df_out['Q_NAT2_cfs']).abs().max()
+print(f'{outflowgage} WY{year}: frac_in {frac_in:.3f}, ungaged share {1 - frac_in:.1%}, '
+      f'max |sum(routed)/frac_in - app Q_NAT2| = {check:.3f} cfs')
 
 
 # =============================================================
 # COMBINED 4-PANEL PLOTTING (2x2 Grid)
 # =============================================================
-fig, ((ax1, ax2), (ax3, ax4)) = plt.subplots(2, 2, figsize=(xdim, ydim), layout="constrained")
+import matplotlib.dates as mdates
+import matplotlib.ticker as mticker
+
+# Theme of scripts/v3/usbr_median_hydrographs.py: observed #1f77b4, natural flow forestgreen,
+# 1.6 pt lines, grid #e8e8e8 0.7 pt; fonts scaled up because this figure is 12 x 12 in.
+OBS_C, NAT_C, LW, GRID_C = '#1f77b4', 'forestgreen', 1.6, '#e8e8e8'
+lfs, tfs, afs, kfs = 11, 13, 12, 11   # legend, title, axis label, tick label (12 x 12 in figure)
+
+
+def style_hydro_axis(ax, wy):
+    ax.set_xlim(pd.Timestamp(f'{wy - 1}-10-01'), pd.Timestamp(f'{wy}-09-30'))
+    ax.xaxis.set_major_locator(mdates.MonthLocator())
+    ax.xaxis.set_major_formatter(mdates.DateFormatter('%b'))
+    ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _: f"{v:,.0f}"))
+    ax.tick_params(labelsize=kfs)
+    ax.set_xlabel(f'Water year {wy}', fontsize=afs)
+    ax.set_ylabel('Streamflow (cfs)', fontsize=afs)
+    ax.grid(color=GRID_C, lw=0.7)
+    ax.set_axisbelow(True)
+
+
+# Consumptive use as in scripts/v3/plot_hydrographs.py (hydrographs_wy2020): stacked below zero,
+# same colors and order (irrigation nearest zero); both transbasin export kinds are one category.
+CU_STACK = [('Irrigation consumptive use', '#7aab74', ['irrigation_cfs']),
+            ('Transbasin export', '#d95f02', ['interbasin_cfs', 'intrabasin_cfs'])]
+IRR_PT_C, EXPORT_PT_C = '#003b02', '#d95f02'   # map points: irrigation as in bigmap; exports orange
+
+fig = plt.figure(figsize=(xdim, ydim), layout="constrained")
+gs = fig.add_gridspec(2, 2)
+ax1 = fig.add_subplot(gs[0, 0])
+gs_b = gs[0, 1].subgridspec(2, 1, height_ratios=[3, 1])
+ax2 = fig.add_subplot(gs_b[0])
+ax2cu = fig.add_subplot(gs_b[1], sharex=ax2)
+ax3 = fig.add_subplot(gs[1, 0])
+ax4 = fig.add_subplot(gs[1, 1])
 
 # -------------------------------------------------------------
 # Panel A: Diversion Watershed Map
@@ -172,39 +219,46 @@ target_basin_div_3857.plot(ax=ax1, facecolor='none', edgecolor='black', linewidt
 target_gage_div_3857.plot(ax=ax1, color='blue', marker='^', markersize=120, zorder=5, label=f'Gage {gage_div}')
 
 irrigation_dvrs = dvrs_in_basin_3857[dvrs_in_basin_3857['siteUse'] == 'irrigation']
-transbasin_dvrs = dvrs_in_basin_3857[dvrs_in_basin_3857['siteUse'] == 'interbasin']
+transbasin_dvrs = dvrs_in_basin_3857[dvrs_in_basin_3857['siteUse'].isin(['interbasin', 'intrabasin'])]
 
-irrigation_dvrs.plot(ax=ax1, color='orange', marker='o', markersize=40, alpha=0.8, zorder=4, label='Irrigation Diversion')
-transbasin_dvrs.plot(ax=ax1, color='red', marker='s', markersize=40, alpha=0.8, zorder=4, label='Transbasin Diversion')
+irrigation_dvrs.plot(ax=ax1, color=IRR_PT_C, marker='o', markersize=25, alpha=0.9, zorder=4, label='Irrigation diversion')
+transbasin_dvrs.plot(ax=ax1, color=EXPORT_PT_C, marker='o', markersize=60, edgecolor='black', linewidth=0.6,
+                     zorder=4, label='Transbasin diversion')
 
-cx.add_basemap(ax1, source=cx.providers.USGS.USTopo)
+cx.add_basemap(ax1, source=cx.providers.USGS.USTopo, attribution=False)
 ax1.set_axis_off()
 ax1.legend(loc='upper right', frameon=True, facecolor='white', framealpha=0.9, fontsize=lfs)
-ax1.set_title(f'A: {gage_div}: Diversion Impacted', loc='left', fontsize=tfs, fontweight='bold')
+ax1.set_title(f'(a) {name_div} basin map', loc='left', fontsize=tfs)
 ax1.set_box_aspect(None)
 
-cx.add_basemap(ax1, source=cx.providers.Esri.WorldTerrain)
+cx.add_basemap(ax1, source=cx.providers.Esri.WorldTerrain, attribution=False)
 usgs_hydro_wms = (
     "https://basemap.nationalmap.gov/arcgis/rest/services/"
     "USGSHydroCached/MapServer/tile/{z}/{y}/{x}"
 )
 # Overlay hydrography onto your plot
-cx.add_basemap(ax1, source=usgs_hydro_wms)
+cx.add_basemap(ax1, source=usgs_hydro_wms, attribution=False)
 
 # -------------------------------------------------------------
 # Panel B: Diversion Naturalization Graph
 # -------------------------------------------------------------
-ax2.plot(df_div.index, df_div['Q_cfs'], label='Observed Q', color='blue')
-ax2.plot(df_div.index, df_div['Q_NAT2_cfs'], label='Estimated Natural Q', color='green')
-ax2.plot(df_div.index, df_div['lagged_rf_cfs'] * -1, label='Return Flow Q', color='green', linestyle=':')
-ax2.plot(df_div.index, df_div['irrigation_diversion_cfs'], label='Irrigation Q', color='orange')
-ax2.plot(df_div.index, df_div['interbasin_cfs'], label='Transbasin Diversion Q', color='red')
+ax2.plot(df_div.index, df_div['Q_unfilled_cfs'], label='Observed flow', color=OBS_C, lw=LW)
+ax2.plot(df_div.index, df_div['Q_NAT2_cfs'], label='Estimated natural flow', color=NAT_C, lw=LW)
+cu_layers = [(lab, c, df_div[[k for k in cols if k in df_div.columns]].sum(axis=1)) for lab, c, cols in CU_STACK]
+cu_layers = [l for l in cu_layers if l[2].abs().sum() > 0]
+polys = ax2cu.stackplot(df_div.index, *[s for _, _, s in cu_layers], colors=[c for _, c, _ in cu_layers],
+                        alpha=0.6, lw=0.5, labels=[lab for lab, _, _ in cu_layers])
+ax2cu.axhline(0, color='gray', lw=0.6)
 
-ax2.set_xlabel('Date')
-ax2.set_ylabel('Q (cfs)')
-ax2.grid(True)
-ax2.legend(fontsize=lfs)
-ax2.set_title(f'B', loc='left', fontsize=tfs, fontweight='bold')
+style_hydro_axis(ax2, year)
+style_hydro_axis(ax2cu, year)
+ax2.set_xlabel('')
+ax2.tick_params(labelbottom=False)
+ax2.set_ylim(bottom=0)
+ax2cu.set_ylabel('CU (cfs)', fontsize=afs)
+h2, l2 = ax2.get_legend_handles_labels()
+ax2.legend(h2 + list(polys), l2 + [lab for lab, _, _ in cu_layers], fontsize=lfs)
+ax2.set_title(f'(b) {name_div} hydrograph', loc='left', fontsize=tfs)
 
 # -------------------------------------------------------------
 # Panel C: Reservoir Watershed Map
@@ -226,13 +280,13 @@ largest_res_3857.plot(ax=ax3, color='cyan', edgecolor='blue', linewidth=0.8, zor
 outflow_gage_3857.plot(ax=ax3, color='black', marker='^', markersize=130, zorder=6, label=f'Gage {outflowgage}')
 inflow_gages_3857.plot(ax=ax3, color='green', marker='o', markersize=50, zorder=6, label='Inflow Gages')
 
-cx.add_basemap(ax3, source=cx.providers.Esri.WorldTerrain)
+cx.add_basemap(ax3, source=cx.providers.Esri.WorldTerrain, attribution=False)
 usgs_hydro_wms = (
     "https://basemap.nationalmap.gov/arcgis/rest/services/"
     "USGSHydroCached/MapServer/tile/{z}/{y}/{x}"
 )
 # Overlay hydrography onto your plot
-cx.add_basemap(ax3, source=usgs_hydro_wms)
+cx.add_basemap(ax3, source=usgs_hydro_wms, attribution=False)
 ax3.set_axis_off()
 
 # Build custom legend entries for Panel C
@@ -249,36 +303,25 @@ for h, l in zip(point_handles, point_labels):
         legend_handles.append(h)
 
 ax3.legend(handles=legend_handles, loc='upper right', frameon=True, facecolor='white', framealpha=0.9, fontsize=lfs)
-ax3.set_title(f'C: {outflowgage}: Reservoir Impacted', loc='left', fontsize=tfs, fontweight='bold')
+ax3.set_title(f'(c) {name_res} basin map', loc='left', fontsize=tfs)
 ax3.set_box_aspect(None)
 
 # -------------------------------------------------------------
 # Panel D: Reservoir Hydrographs
 # -------------------------------------------------------------
-ax4.plot(df_out.index, df_out['Q_cfs'], label='Outflow Observed Q', color='blue', linewidth=1.8)
-ax4.plot(df_out.index, df_out['Q_NAT2_cfs'], label='Outflow Natural Q', color='darkgreen', linewidth=2.5)
-
-for g_id, df_in in inflow_dfs.items():
-    count += 1
-    if count == 1:
-        label='Gaged Inflow Q'
-    else:
-        label=''
-    ax4.plot(
-        df_in.index, 
-        df_in['Q_NAT2_cfs'], 
-        label=label, 
-        color='green', 
-        alpha=0.6, 
-        linewidth=1.8
-    )
-
-ax4.plot(df_out.index, ungaged_inflow, label='Ungaged Inflow Q', color='orange', alpha=0.5, linewidth=2.0)
-ax4.set_xlabel('Date')
-ax4.set_ylabel('Q (cfs)')
-ax4.grid(True)
-ax4.legend(loc='upper right', fontsize=lfs)
-ax4.set_title(f'D', loc='left', fontsize=tfs, fontweight='bold')
+# Routed natural flow of each gaged inflow and the ungaged inflow, as lines (not stacked). Their sum
+# is the outlet's natural flow (sum of routed inflows / frac_in).
+ax4.plot(df_out.index, df_out['Q_unfilled_cfs'], label='Observed flow', color=OBS_C, linewidth=LW, zorder=3)
+ax4.plot(df_out.index, df_out['Q_NAT2_cfs'], label='Estimated natural flow', color=NAT_C, linewidth=LW, zorder=3)
+greens = cm.get_cmap('Greens')(np.linspace(0.3, 0.6, len(igages)))
+for g_id, c in zip(igages, greens):
+    ax4.plot(inflow_routed.index, inflow_routed[g_id], color=c, lw=1.2,
+             label=name_dict.get(g_id, g_id).split(',')[0])
+ax4.plot(ungaged_inflow.index, ungaged_inflow, color='orange', lw=1.2, label='Ungaged inflow')
+style_hydro_axis(ax4, year)
+ax4.set_ylim(bottom=0)
+ax4.legend(loc='upper left', fontsize=lfs)
+ax4.set_title(f'(d) {name_res} hydrograph', loc='left', fontsize=tfs)
 fig.savefig(r'C:\Users\C830645719\Documents\github-repos\CO_natural_streamflow\plots\san_juan_example.pdf')
 plt.show()
 

@@ -40,6 +40,7 @@ EVAP_DIR = DATA_DIR / "evap"
 STORAGE_RAW_DIR = DATA_DIR / "storage"                      # storage.py downloads, per source + site
 STORAGE_PATH = DATA_DIR / "reservoir_storage_daily_af.parquet"  # daily storage (af), one column per
                                                             # trigger reservoir (storage_reservoirs.csv name)
+STORAGE_DS_PATH = DATA_DIR / "reservoir_delta_storage_daily_af.parquet"  # USBR delta storage (af/day)
 NATURALIZED_FULL_DIR = DATA_DIR / "naturalized_full"     # every diversion column, for checking
 NAT_RESULTS_PATH = DATA_DIR / "nat_results.csv"
 NHD_DIR = DATA_DIR / "nhd"                                # download_nhd.py (NHD HR flowlines)
@@ -63,6 +64,7 @@ DIST_MATRIX_PATH = SPATIAL_DIR / "dist_matrix.csv"
 USBR_NAT_FLOWS_PATH = SPATIAL_DIR / "usbr_nat_flows.csv"
 # trigger reservoirs: storage record (USBR HydroData, CDSS, Utah DWRi) and > 1,000 af (storage.py)
 STORAGE_SITES_PATH = SPATIAL_DIR / "storage_reservoirs.csv"
+RES_GAGE_DIST_PATH = SPATIAL_DIR / "reservoir_gage_dist.csv"   # km, trigger reservoir -> downstream gage (nhd_dist_matrix.py --reservoirs)
 
 # --------------------------------------------------------------------------
 # Settings
@@ -155,11 +157,14 @@ def df_to_geodataframe(df, lat_col="lat", lon_col="lon", crs="EPSG:4326", drop_l
 
 
 def fill_discharge_data(df: pd.DataFrame, col_names=("Q_cms",), winter_max_days=182,
-                        summer_max_days=6) -> pd.DataFrame:
+                        summer_max_days=6, winter_method="linear") -> pd.DataFrame:
     """Fills missing values in a time series between the first and last valid dates:
     - Winter months (Oct-Apr): Filled only if gap size <= winter_max_days (streamflow 182).
     - Non-winter months (May-Sep): Filled only if gap size <= summer_max_days (streamflow 6).
-    Reservoir storage uses 200 / 30 (storage.py).
+    Summer days are always linearly interpolated (in time). Winter days are too with
+    winter_method="linear"; with "ffill" they hold the last reading before the gap (observed
+    streamflow since 2026-12-17: a gage shut off for the winter keeps its last flow until it
+    comes back on). Reservoir storage uses 200 / 30 and linear (storage.py).
     Adds a boolean `<col>_filled` flag column for each column processed.
     """
     df = df.copy()
@@ -186,9 +191,16 @@ def fill_discharge_data(df: pd.DataFrame, col_names=("Q_cms",), winter_max_days=
         summer_missing = is_missing & is_summer & (gap_sizes <= summer_max_days)
         to_fill = winter_missing | summer_missing
 
-        filled_series = df[col_name].interpolate(method='time')
+        linear = df[col_name].interpolate(method='time')
         new_flags[f"{col_name}_filled"] = to_fill
-        df.loc[to_fill, col_name] = filled_series[to_fill]
+        if winter_method == "ffill":
+            held = df[col_name].ffill()
+            df.loc[winter_missing, col_name] = held[winter_missing]
+            df.loc[summer_missing, col_name] = linear[summer_missing]
+        elif winter_method == "linear":
+            df.loc[to_fill, col_name] = linear[to_fill]
+        else:
+            raise ValueError(f"winter_method must be 'linear' or 'ffill', not {winter_method!r}")
 
     # add flag columns in one step (avoids a fragmented DataFrame with ~300 gages)
     flags = pd.DataFrame(new_flags, index=df.index)
