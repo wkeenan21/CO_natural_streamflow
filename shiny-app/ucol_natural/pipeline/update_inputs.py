@@ -15,6 +15,8 @@ Outputs
     pipeline/data/streamflow_cms.parquet              daily mean Q (cms), one column per gage
     pipeline/data/diversions/processed/diversions_filtered_filled_cfs.parquet
     pipeline/data/evap/<RES_NAME>.parquet             daily reservoir evaporation (DRI)
+    pipeline/data/evap/depth/<RES_NAME>.parquet       DRI gross depth E_hs + area (elev_curve_evap.py input)
+    pipeline/data/evap/elev_curve_evap_cfs.parquet    evaporation of trigger reservoirs without DRI
     pipeline/data/reservoir_storage_daily_af.parquet  daily storage of the trigger reservoirs (storage.py)
 
 Static inputs (basins, gages, reservoirs, irrigation, distance matrix, USBR natural
@@ -193,6 +195,11 @@ def update_evap(lookback_days=EVAP_LOOKBACK, full=False):
             print(f"  evap download failed for {name}: {e}")
         time.sleep(0.2)
     print(f"evap: done ({n_fail} failed; failed reservoirs keep their cached data)")
+    # evaporation for trigger reservoirs without DRI: DRI depth (E_hs) -> elevation curve + nearest DRI weather
+    import donor_reservoir_evap
+    import elev_curve_evap
+    donor_reservoir_evap.download_depth(None if full else lookback_days)
+    elev_curve_evap.run()
 
 
 # --------------------------------------------------------------------------

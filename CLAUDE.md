@@ -189,6 +189,35 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
   `neg_events.py` / `neg_events2.py`; tables `pipeline/data/plots/negative_events*.csv`,
   `negative_volume_by_gage.csv`: events in months where the gage goes negative in <= 25% of years, >= 3 days,
   >= 50 af; 128 of 279 had a diversion record far below its usual level).
+- `donor_reservoir_evap.py` (2026-12-17, Will; donor method tested and **not adopted**; its depth download, polygon areas
+  and SRTM elevations are used by `elev_curve_evap.py`): evaporation for the 45 trigger
+  reservoirs without DRI = daily DRI gross depth (`E_hs`, mm; `--download` gets it with daily `area_m2` into
+  `pipeline/data/evap/depth/`; E_volume = E_hs x area_m2) of one donor DRI reservoir x the target's NHD area (largest
+  reservoir polygon within 1 km, else NHDWaterbody within 1.5 km, else / when < 1/3 of it an area-capacity fit).
+  Donor = min sqrt((dz/100 m)^2 + (dlog10 area/0.5)^2); target elevation = SRTM median over the polygon (Earth Engine;
+  SRTM is 36 m below DRI's ELEV_M at DRI reservoirs). Leave-one-out over the 38 DRI reservoirs (`donor_loo*.csv`,
+  `plots/donor_evap_loo.pdf`): median daily NSE 0.62, monthly 0.71, |error in mean annual volume| 8.7% (p90 18.5%),
+  17.7% with NHD instead of DRI area; elevation only 0.57 / 0.67 / 6.6%, area only 0.52 / 0.62 / 8.7%. Fails where the
+  seasonal shape differs (Nighthorse <- Big Sandy monthly NSE -1.5, Taylor Park <- Shadow Mountain -0.85). DRI depths
+  are 849-1,302 mm/yr everywhere; the earlier "impossible" depths came from dividing E_volume by the wrong area.
+  `plots/dri_evap_doy.pdf`: day-of-water-year curves per DRI reservoir (3-harmonic fit, median R2 0.71 daily / 0.92
+  monthly; annual total -22 mm/yr per 100 m elevation, r -0.78).
+- `elev_curve_evap.py` (2026-12-17, Will; **in production**: `naturalize.EVAP_CURVE`, run by `update_inputs.py` evap
+  after `donor_reservoir_evap.download_depth` (DRI E_hs + area_m2 to `data/evap/depth/`, 30-day window after the first run);
+  `--loo` reruns the test and figure): evaporation for the 41 trigger reservoirs without DRI (natural lakes Fremont, Willow,
+  Boulder, New Fork excluded: `EVAP_CURVE_SKIP`; their evaporation would happen without the dam), added to storage change
+  like DRI. The method: a
+  3-harmonic day-of-water-year curve of DRI E_hs whose 7 coefficients are each linear in elevation (fitted over the DRI
+  reservoirs), plus the daily anomaly (E - own curve) of the nearest DRI reservoir by distance, floored at 0, x the
+  target's NHD area -> `elev_curve_evap_cfs.parquet`, `elev_curve_targets.csv`. Leave-one-out (`elev_curve_loo*.csv`,
+  `plots/elev_curve_evap_loo.pdf`), medians: daily NSE 0.72, monthly 0.70, |mean annual volume error| 5.2% (p90 12.5%),
+  single water year 7.2%, no reservoir with monthly NSE < 0 (worst Powell 0.25); curve alone 0.53 / 0.67 / 5.3%;
+  normalized mean shape x elevation total 0.54 / 0.65 / 5.3%; donor 0.62 / 0.71 / 8.7% with two failures. With NHD
+  area the annual error is ~18-20% for every method (area dominates). 11 targets lie above the highest DRI reservoir
+  (Stateline, 2,817 m; Upper Blue 3,567 m), so their curves are extrapolated.
+  Production (2026-12-17): 107,900 af/yr over the 45 (41 used); means -0.03..+9.5% (76 gages > 0.1%): San Rafael nr Castle
+  Dale +9.5%, Muddy Cr below Wolford +7.4%, Granby +6.3% (evaporation 7.8 -> 39.1 cfs), Lees Ferry +0.5%; negative days
+  23,075 -> 21,691 (Muddy below Wolford 1,125 -> 507, Granby 313 -> 135). Pre-change outputs in `prod_before_curve/`.
 - `diversions.py`: per-source fetchers plus the USGS filter (`divfilter`) and gap fill
   (`fill_missing_diversion_records`). It is tested against the original USGS functions and
   matches to rounding error.
@@ -232,9 +261,9 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
     reservoir's daily evaporation (cfs) is added to its nearest trigger reservoir's storage change (all 38
     match by name) after the noise smoothing and before routing, so a drawdown that is only evaporation
     nets to ~0 and evaporation is routed with the reservoir. `storage_change_cfs` includes it; same-day
-    sum in `evap_in_storage_cfs`, reservoirs in `evap_reservoirs` (nat_results.csv); no `evap_cfs` (the
-    app's evaporation band is gone). Triggers without DRI data (Granby, Dillon, Williams Fork, Cascade...)
-    have no evaporation. Was: each water year's DRI total spread over its days by the day's share of that
+    sum in `evap_in_storage_cfs`, reservoirs in `evap_reservoirs` (nat_results.csv); app timeseries `evap_cfs` =
+    -evap_in_storage_cfs, display only (yellow consumptive-use band since 2026-12-17; not in Q_CU_cfs, not subtracted
+    again). Triggers without DRI get the elevation curve (`EVAP_CURVE`, see `elev_curve_evap.py`). Was: each water year's DRI total spread over its days by the day's share of that
     year's natural flow (`evap_cfs`). Test (4 gages): same evaporation volume, mean Q_NAT2 unchanged,
     negative days Taylor below Taylor Park 18 -> 12, Fryingpan nr Ruedi 17 -> 16. Old bug removed with it: a water year's
     whole evaporation was spread over only the days with flow (Price nr Scofield WY2024 95.8 -> 50.9 cfs).

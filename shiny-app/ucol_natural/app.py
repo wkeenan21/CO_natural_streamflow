@@ -58,7 +58,7 @@ gage_names = dict(zip(gages['gage'].astype(str), gages['name']))
 CU_COLORS = {
     'irrigation': '#7aab74', 'municipal': '#7570b3', 'interbasin': '#d95f02',
     'industrial': '#666666', 'hydropower': '#1b7837', 'intrabasin': '#e7298a', 'transbasin': '#e7298a',
-    'evap':'#e6ab02'
+    'evap': '#ffd400'   # yellow, as the reservoir points on the map
 }
 
 # Calculate bounds and center
@@ -485,7 +485,7 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
                 'hydropower':'hydropower', 
                 'intrabasin':'transbasin exported (within CRB)', 
                 'transbasin':'transbasin imported',
-                'evap':'reservoir evaporation'
+                'evap':'reservoir evaporation (in storage change)'
             }
 
             for cu_type in cu_types:

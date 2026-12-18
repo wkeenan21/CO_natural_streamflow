@@ -37,6 +37,7 @@ DIVERSION_RAW_DIR = DIVERSION_WORK_DIR / "raw"           # per-source, per-site 
 DIVERSION_PROC_DIR = DIVERSION_WORK_DIR / "processed"    # combined / filtered / filled tables
 DIVERSIONS_PATH = DIVERSION_PROC_DIR / "diversions_filtered_filled_cfs.parquet"
 EVAP_DIR = DATA_DIR / "evap"
+ELEV_CURVE_EVAP_PATH = EVAP_DIR / "elev_curve_evap_cfs.parquet"   # elev_curve_evap.py: trigger reservoirs without DRI
 STORAGE_RAW_DIR = DATA_DIR / "storage"                      # storage.py downloads, per source + site
 STORAGE_PATH = DATA_DIR / "reservoir_storage_daily_af.parquet"  # daily storage (af), one column per
                                                             # trigger reservoir (storage_reservoirs.csv name)

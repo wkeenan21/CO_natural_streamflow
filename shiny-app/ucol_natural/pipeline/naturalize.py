@@ -122,6 +122,13 @@ NO_FILL_GAGES = {'09367680'}  # Chaco Wash at Chaco Canyon National Monument
 # offsets drawdowns that are only evaporation. storage_change_cfs then includes evaporation and there
 # is no evap_cfs term (was: each water year's DRI total spread over the days by natural-flow share).
 EVAP_IN_STORAGE = True
+# Trigger reservoirs without DRI evaporation (2026-12-17, Will; elev_curve_evap.py, C.ELEV_CURVE_EVAP_PATH): a
+# day-of-water-year curve of DRI gross depth whose harmonic coefficients are linear in elevation + the nearest
+# DRI reservoir's daily anomaly, x the NHD polygon area; added to storage change like DRI. Leave-one-out over the
+# 38 DRI reservoirs: daily NSE 0.72, monthly 0.70, mean annual volume error 5.2% (~18-20% with NHD area).
+# EVAP_CURVE_SKIP: natural lakes with small dams, whose evaporation would happen without the dam.
+EVAP_CURVE = True
+EVAP_CURVE_SKIP = {'Fremont Lake', 'Willow Lake', 'Boulder Lake', 'New Fork Lake'}
 # Storage change routing (2026-12-17, Will): each trigger reservoir's daily storage change is
 # Muskingum-routed to the gage over its NHD flow path (spatial_data/reservoir_gage_dist.csv,
 # nhd_dist_matrix.py --reservoirs; straight line if missing), hourly steps, x = DS_MUSK_X, with two
@@ -578,7 +585,7 @@ def load_diversion_gap_days(cols):
 
 
 def load_storage_evap(sites, days):
-    """Daily DRI evaporation (cfs, + = loss) per trigger reservoir: each DRI reservoir point goes to
+    """Daily evaporation (cfs, + = loss) per trigger reservoir (DRI, else EVAP_CURVE): each DRI reservoir point goes to
     its nearest trigger reservoir (all 38 match by name, 0.1-60 km apart: long reservoirs such as
     Powell, Flaming Gorge and Navajo have distant points). Returns (DataFrame on days, {DRI: trigger})."""
     import geopandas as gpd
@@ -596,6 +603,18 @@ def load_storage_evap(sites, days):
         e = e.groupby(level=0).sum().reindex(days) * (35.3146667 / 86400)   # m3/day -> cfs
         out[r['name']] = e if r['name'] not in out else out[r['name']].add(e, fill_value=0)
         match[r['RES_NAME']] = r['name']
+    if EVAP_CURVE:
+        if C.ELEV_CURVE_EVAP_PATH.exists():
+            cur = pd.read_parquet(C.ELEV_CURVE_EVAP_PATH)
+            cur.index = pd.to_datetime(cur.index)
+            add = [c for c in cur.columns if c not in out and c not in EVAP_CURVE_SKIP]
+            for c in add:
+                out[c] = cur[c].reindex(days)
+            print(f"  elevation-curve evaporation for {len(add)} trigger reservoirs without DRI "
+                  f"(skipped natural lakes: {sorted(EVAP_CURVE_SKIP & set(cur.columns))})")
+        else:
+            print(f"WARNING: {C.ELEV_CURVE_EVAP_PATH} not found (run elev_curve_evap.py); "
+                  f"reservoirs without DRI get no evaporation")
     return pd.DataFrame(out, index=days), match
 
 
@@ -1306,6 +1325,10 @@ def main():
         if gage in wanted:
             df.reset_index(names='date').to_parquet(C.NATURALIZED_FULL_DIR / f"{gage}.parquet", index=False)
             small = df[app_columns(df)].reset_index(names='date')
+            if EVAP_IN_STORAGE and 'evap_in_storage_cfs' in df.columns:
+                # display only (app's yellow consumptive-use band, negative like the other CU types):
+                # already inside storage_change_cfs, not in Q_CU_cfs, never subtracted again
+                small['evap_cfs'] = -df['evap_in_storage_cfs'].values
             small.to_parquet(C.TIMESERIES_DIR / f"{gage}.parquet", index=False)
             results.append(rd)
             info.append(basin_info_row(rd, basins.loc[gage, 'area_km2']))
