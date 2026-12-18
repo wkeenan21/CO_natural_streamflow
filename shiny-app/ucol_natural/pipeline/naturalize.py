@@ -25,6 +25,8 @@ record from USBR HydroData, CDSS or Utah DWRi, > 1,000 af) inside the basin.
                 Q_NAT2_cfs = Muskingum-routed naturalized inflow gages / frac_in, with
                 frac_in = sum inflow Q_NAT2 / sum outlet water-balance Q_NAT2 over >= MIN_INFLOW_YEARS
                 water years of overlap, used when frac_in > FRAC_IN_MIN (see reservoir_naturalize).
+                The routed years then use hybrid routing: routed inflows (unscaled) + the filtered
+                leftover water balance; the scaled value is kept in Q_NAT2_scaled_cfs.
                 Other years use the water balance, or NaN when the trigger reservoirs without
                 storage that year swing >= STORAGE_MISSING_MAX_PCT of mean annual natural flow.
   nat_method   per day: routing / water_balance / none (full outputs only).
@@ -89,6 +91,22 @@ SURFACE_RETURN_FRAC = 0.5
 # used only when frac_in > FRAC_IN_MIN (0.5 until 2026-12-11); otherwise the water balance.
 MIN_INFLOW_YEARS = 3
 FRAC_IN_MIN = 0.75
+# Hybrid routing (2026-12-18, Will; prototype scripts/v3/hybrid_local_inflow.py). On routed water years,
+# Q_NAT2 = G + local inflow instead of G / frac_in, with G = sum of the Muskingum-routed inflow Q_NAT2
+# (unscaled) and local inflow = the leftover water balance (nat2_water_balance_unclipped_cfs - G),
+# filtered (hybrid_local_filter): days rising >= HYBRID_K sigma above its HYBRID_WIN-day running median
+# for >= HYBRID_MIN_RUN days are events, kept daily (extended to where they meet the median again);
+# the rest, dips included, is a HYBRID_WIN-day running mean (volume conserving). sigma = robust SD
+# (1.4826 MAD / sqrt 2) of the leftover's day-to-day changes per calendar month, over the gage's routed
+# days. Where the water balance is missing the scaled value is kept. Basins are processed smallest
+# first, so routed inflows are themselves hybrid. The scaled series is kept as Q_NAT2_scaled_cfs.
+# Why: routing gave the ungaged area the gaged headwaters' seasonal shape (frac_in scaling) and missed
+# storms / early low-elevation melt below the inflow gages (Lees Ferry Oct 2010, Blacks Fork Apr 2019).
+# Known cost: where the leftover is negative for months (Uncompahgre at Delta dry years: import + lagged
+# return flow > diversions added back), natural flow is negative.
+HYBRID_WIN = 31
+HYBRID_K = 3.0
+HYBRID_MIN_RUN = 2
 # Reservoir basin (tries routing) = trigger reservoirs' median annual storage swing (water-year
 # max - min, storage.median_annual_swing; capacity when a reservoir has no full water year) >= this
 # % of mean annual natural flow. In a water year without routing, the basin is NaN when the trigger
@@ -137,12 +155,19 @@ EVAP_CURVE_SKIP = {'Fremont Lake', 'Willow Lake', 'Boulder Lake', 'New Fork Lake
 # those days, low-flow days the mean of the rest, so travel is slower in winter and late summer.
 ROUTE_STORAGE = True
 DS_ROUTE_MIN_KM = 5.0        # reservoirs closer than this to the gage are not routed (Willow Creek, 0.3 km)
-# Storage-change noise (2026-12-17, Will; smooth_small_changes): days within SMALL_DS_FRAC x the
-# SMALL_DS_QUANTILE quantile of the reservoir's |dS| of their SMALL_DS_DAYS-day trend get non-merging
-# block means (mass-conserving). Smooths gauge noise around steady winter drawdown / fill.
-SMALL_DS_FRAC = 0.05
-SMALL_DS_QUANTILE = 0.95
-SMALL_DS_DAYS = 7
+# Resolution filter (2026-12-18, Will; ds_resolution_filter; replaced the 2026-12-17 small-change
+# block smoothing):
+# storage records move in fixed level steps (Granby ~70 af = 36 cfs, Stateline ~3 af = 1.5 cfs), so
+# day-to-day dS within a few steps is measurement noise. Resolution q = DS_RES_QUANTILE quantile of the
+# reservoir's non-zero |daily storage change| (af, since 2010 when > 365 such days). Deviations of dS from
+# its DS_RES_WIN-day running median beyond DS_RES_K x q (rises and drops) lasting >= DS_RES_MIN_RUN days
+# are kept daily (extended while the deviation keeps its sign); the rest is a DS_RES_WIN-day running
+# mean (volume conserving). Runs after qc_storage (gross errors) and interpolation, before evaporation
+# and routing. Prototype: scripts/v3/ds_resolution_filter.py.
+DS_RES_QUANTILE = 0.05
+DS_RES_WIN = 15
+DS_RES_K = 3.0
+DS_RES_MIN_RUN = 2
 DS_MUSK_X = 0.2
 DS_FLOW_SMOOTH_DAYS = 7
 DS_MIN_Q_CMS = 0.01          # velocity floor for nearly dry gages (v = 0.08 m/s)
@@ -421,7 +446,7 @@ def load_storage():
             dS[n], present[n], swing[n] = pd.Series(dtype=float), pd.Series(dtype=bool), np.nan
             continue
         t = ST.qc_storage(raw[n], r['capacity_af'], dsr[n] if n in dsr.columns else None)
-        dS[n] = smooth_small_changes(ST.storage_change_cfs(None, t=t))
+        dS[n] = ds_resolution_filter(ST.storage_change_cfs(None, t=t), storage_resolution_cfs(raw[n]))
         present[n] = ST.storage_present(None, t=t)
         swing[n] = ST.median_annual_swing(None, min_frac=STORAGE_YEAR_MIN_FRAC, t=t)
     dS = pd.DataFrame(dS).reindex(days)
@@ -436,38 +461,47 @@ def load_storage():
     return sites, dS, has
 
 
-def smooth_small_changes(ds):
-    """Mass-conserving smoothing of storage-change noise (2026-12-17, Will). A quiet day is one whose
-    storage change is within SMALL_DS_FRAC x the SMALL_DS_QUANTILE quantile of |ds| of its own
-    SMALL_DS_DAYS-day centered mean (noise around a trend, e.g. Granby's steady winter drawdown). Each
-    quiet day not yet in a block starts one: the run of quiet, consecutive days within +-SMALL_DS_DAYS//2
-    of it, set to its mean. Blocks never merge (<= SMALL_DS_DAYS days) and stop at days that depart
-    from their trend, so release changes are kept. Volume is unchanged exactly."""
-    v = ds.dropna()
-    if len(v) < SMALL_DS_DAYS:
+def storage_resolution_cfs(s):
+    """Measurement resolution of a raw storage record (cfs): DS_RES_QUANTILE quantile of its non-zero
+    |daily change| (af), from 2010 on when that has > 365 such days, else the whole record."""
+    d = s.diff().abs()
+    nz = d[(d > 0) & d.notna()]
+    recent = nz.loc['2010':]
+    nz = recent if len(recent) > 365 else nz
+    return float(nz.quantile(DS_RES_QUANTILE)) / 1.98347 if len(nz) else np.nan
+
+
+def ds_resolution_filter(ds, q_cfs, win=DS_RES_WIN, k=DS_RES_K, min_run=DS_RES_MIN_RUN):
+    """Volume-conserving, edge-preserving filter of daily storage change (cfs; see DS_RES_QUANTILE).
+    base = win-day centered running median; r = ds - base; runs >= min_run days with |r| > k x q_cfs
+    (one sign) are events, extended while r keeps that sign; out = base + r on event days + win-day
+    running mean of r elsewhere. NaN where ds is NaN."""
+    if not np.isfinite(q_cfs) or ds.notna().sum() < win:
         return ds
-    h = SMALL_DS_DAYS // 2
-    thr = SMALL_DS_FRAC * v.abs().quantile(SMALL_DS_QUANTILE)
-    trend = v.rolling(SMALL_DS_DAYS, center=True, min_periods=h + 1).mean()
-    quiet = ((v - trend).abs() < thr).values
-    x = v.values.astype(float).copy()
-    n = len(x)
-    gap = np.r_[True, np.diff(v.index.values).astype('timedelta64[D]').astype(int) != 1]
-    end = -1
-    for i in np.flatnonzero(quiet):
-        if i <= end:
-            continue
-        lo = i
-        while lo > max(i - h, end + 1, 0) and quiet[lo - 1] and not gap[lo]:
-            lo -= 1
-        hi = i
-        while hi < min(i + h, n - 1) and quiet[hi + 1] and not gap[hi + 1]:
-            hi += 1
-        x[lo:hi + 1] = x[lo:hi + 1].mean()
-        end = hi
-    out = ds.copy()
-    out.loc[v.index] = x
-    return out
+    base = ds.rolling(win, center=True, min_periods=1).median()
+    r = (ds - base).values
+    big = np.nan_to_num(np.abs(r) > k * q_cfs, nan=False).astype(bool)
+    sgn = np.sign(np.nan_to_num(r))
+    ev = np.zeros(len(ds), bool)
+    i, n = 0, len(ds)
+    while i < n:
+        if big[i]:
+            j = i
+            while j + 1 < n and big[j + 1] and sgn[j + 1] == sgn[i]:
+                j += 1
+            if j - i + 1 >= min_run:
+                a, b = i, j
+                while a - 1 >= 0 and sgn[a - 1] == sgn[i]:
+                    a -= 1
+                while b + 1 < n and sgn[b + 1] == sgn[i]:
+                    b += 1
+                ev[a:b + 1] = True
+            i = j + 1
+        else:
+            i += 1
+    rr = pd.Series(r, index=ds.index)
+    out = base + rr.where(ev, 0.0) + rr.where(~ev, 0.0).rolling(win, center=True, min_periods=1).mean()
+    return out.where(ds.notna())
 
 
 def ds_muskingum_coefs(K_s, dt=3600.0, x=DS_MUSK_X):
@@ -995,6 +1029,47 @@ def naturalize_gage(gage, inp, nat_store):
     return df.asfreq('D'), rd
 
 
+def hybrid_noise_sigma(L):
+    """Robust SD (1.4826 MAD / sqrt 2) of L's day-to-day changes per calendar month, mapped to each day."""
+    d = L.diff()
+    sig = d.groupby(L.index.month).apply(
+        lambda x: 1.4826 * np.nanmedian(np.abs(x - np.nanmedian(x))) / np.sqrt(2) if x.notna().any() else np.nan)
+    return pd.Series(L.index.month.map(sig).values.astype(float), index=L.index)
+
+
+def hybrid_local_filter(L, win=HYBRID_WIN, k=HYBRID_K, min_run=HYBRID_MIN_RUN):
+    """Filtered leftover water balance (see HYBRID_WIN). Returns a DataFrame: base (running median),
+    sigma, event (bool), E (event excess, kept daily), rest (running mean of L - E), out (rest + E).
+    NaN in L stays NaN in out."""
+    sig = hybrid_noise_sigma(L)
+    base = L.rolling(win, center=True, min_periods=win // 3).median()
+    ex = (L - base).values
+    hit = np.nan_to_num(ex > k * sig.values, nan=False).astype(bool)
+    pos = np.nan_to_num(ex > 0, nan=False).astype(bool)
+    ev = np.zeros(len(L), bool)
+    i, n = 0, len(L)
+    while i < n:
+        if hit[i]:
+            j = i
+            while j + 1 < n and hit[j + 1]:
+                j += 1
+            if j - i + 1 >= min_run:
+                a, b = i, j
+                while a - 1 >= 0 and pos[a - 1]:
+                    a -= 1
+                while b + 1 < n and pos[b + 1]:
+                    b += 1
+                ev[a:b + 1] = True
+            i = j + 1
+        else:
+            i += 1
+    E = pd.Series(np.where(ev, ex, 0.0), index=L.index).fillna(0.0)
+    rest = (L - E).rolling(win, center=True, min_periods=1).mean()
+    return pd.DataFrame({'base': base, 'sigma': sig, 'event': ev & L.notna().values,
+                         'E': E.where(L.notna(), 0.0), 'rest': rest.where(L.notna()),
+                         'out': (rest + E).where(L.notna())})
+
+
 def reservoir_naturalize(gage, df, rd, basin, area, inp, nat_store):
     """Rebuild natural flow in reservoir basins from naturalized inflow gages (in place on df).
 
@@ -1148,6 +1223,7 @@ def reservoir_naturalize(gage, df, rd, basin, area, inp, nat_store):
 
     name_dict = inp['name_dict']
     yearly_rows, routed = [], set()
+    G = pd.Series(np.nan, index=df.index)   # routed inflow sum (unscaled) on routed years
     for year in years:
         if not rd.get(f'{year}_inflows'):
             continue
@@ -1167,6 +1243,7 @@ def reservoir_naturalize(gage, df, rd, basin, area, inp, nat_store):
             # > 1: natural losses downstream (riparian ET, channel losses) or unaccounted CU
             df.loc[startwy:endwy, 'Q_NAT2_cfs'] = ydf['inflow_sum_routed'] / frac_in
             df.loc[startwy:endwy, 'nat_method'] = 'routing'
+            G.loc[startwy:endwy] = ydf['inflow_sum_routed'].reindex(G.loc[startwy:endwy].index)
             rd[f'{year}_routed'] = True
             routed.add(year)
         else:  # water balance this year; scaling not applied, so nothing to validate
@@ -1197,6 +1274,27 @@ def reservoir_naturalize(gage, df, rd, basin, area, inp, nat_store):
                                 'inflow_name': name_dict.get(igage), 'water_year': year,
                                 'share': share, 'frac_covered': rd[f'{year}_frac_gaged_inflow_area'],
                                 **fit_stats(ydf[igage], test)})
+
+    # hybrid: routed inflows + filtered leftover water balance on the routed years (HYBRID_WIN)
+    if routed:
+        rt = df['nat_method'].eq('routing')
+        scaled = df['Q_NAT2_cfs'].where(rt)
+        leftover = (df['nat2_water_balance_unclipped_cfs'] - G).where(rt)
+        hp = hybrid_local_filter(leftover)
+        hyb = (G + hp['out']).where(rt)
+        df['Q_NAT2_scaled_cfs'] = scaled
+        df['G_routed_inflow_cfs'] = G.where(rt)
+        df['local_inflow_raw_cfs'] = leftover
+        df['local_inflow_cfs'] = hp['out']
+        df['local_inflow_event'] = hp['event']
+        df.loc[rt, 'Q_NAT2_cfs'] = hyb[rt].fillna(scaled[rt])
+        rd['routing_mode'] = 'hybrid'
+        rd['hybrid_event_days'] = int(hp['event'].sum())
+        rd['hybrid_fallback_days'] = int((rt & hyb.isna() & scaled.notna()).sum())
+        rd['hybrid_neg_days'] = int((df.loc[rt, 'Q_NAT2_cfs'] < 0).sum())
+        rd['scaled_neg_days'] = int((scaled < 0).sum())
+        print(f'  {gage}: hybrid on {int(rt.sum())} routed days, {rd["hybrid_event_days"]} event days, '
+              f'negative days {rd["scaled_neg_days"]} -> {rd["hybrid_neg_days"]}')
 
     # how well does the ungaged-inflow scaling do? every held-out gage, all evaluated years
     summary_rows = []
@@ -1264,7 +1362,8 @@ def basin_info_row(rd, area_km2):
             'irrigated_km2': rd.get('irrigated_km2'), 'n_diversions': rd.get('n_diversions'),
             'inflow_gages': inflows, 'median_frac_in': np.median(frac_in) if frac_in else np.nan,
             'nse_usbr': rd.get('nse'), 'pbias_usbr': rd.get('pbias'),
-            'wy_routing': rd.get('wy_routing', 0), 'wy_water_balance': rd.get('wy_water_balance', 0)}
+            'wy_routing': rd.get('wy_routing', 0), 'wy_water_balance': rd.get('wy_water_balance', 0),
+            'routing_mode': rd.get('routing_mode', '')}
 
 
 def main():

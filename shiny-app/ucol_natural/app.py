@@ -530,20 +530,34 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
             else:
                 subtitle=dict()
 
-            # reservoir storage change (+ = filling, added to natural flow), on water-balance days only:
-            # routed days build natural flow from upstream gages and don't use it
+            q_scaled = f'Q_NAT2_scaled_{unit}'   # present (on routed days) where hybrid routing ran
+
+            # reservoir storage change (+ = filling). Water-balance days: added to natural flow (solid).
+            # Routing days: natural flow is built from upstream gages (scaled) or from them plus the
+            # filtered leftover water balance (hybrid), which carries storage change only after filtering.
+            # Solid black on both.
             ds_col = f'storage_change_{unit}'
             if ds_col in df.columns:
                 ds = df[ds_col]
-                if 'nat_method' in df.columns:
-                    ds = ds.where(df['nat_method'] == 'water_balance')
-                if (ds.fillna(0) != 0).any():
-                    fig.add_trace(go.Scatter(
-                        x=df['date'], y=ds, name='reservoir storage change', mode='lines',
-                        line=dict(color='black', width=1),
-                        hovertemplate='<b>reservoir storage change</b> (+ = filling)<br>%{y:.1f} '
-                                      + unit + '<extra></extra>'
-                    ))
+                method = df['nat_method'] if 'nat_method' in df.columns else pd.Series('water_balance', index=df.index)
+                hybrid = q_scaled in df.columns and df[q_scaled].notna().any()
+                routed_name, routed_note = (
+                    ('reservoir storage change (routed days, filtered)',
+                     'enters natural flow only through the filtered local inflow') if hybrid else
+                    ('reservoir storage change (routed days, not used)',
+                     'not used: natural flow routed from upstream gages'))
+                # loop variable is ds_name, not name: name holds the river name used in the plot title
+                for m, ds_name, note in (
+                        ('water_balance', 'reservoir storage change', 'added to natural flow'),
+                        ('routing', routed_name, routed_note)):
+                    s = ds.where(method == m)
+                    if (s.fillna(0) != 0).any():
+                        fig.add_trace(go.Scatter(
+                            x=df['date'], y=s, name=ds_name, mode='lines',
+                            line=dict(color='black', width=1),
+                            hovertemplate=f'<b>reservoir storage change</b> (+ = filling; {note})<br>%{{y:.1f}} '
+                                          + unit + '<extra></extra>'
+                        ))
 
             # observed flow last so it is drawn on top of the CU shading (e.g. transbasin imports)
             if q_obs in df.columns:
@@ -575,21 +589,30 @@ METHOD_NOTES = {
     ROUTED: 'natural flow of the upstream gages, routed to this gage and scaled up to cover the '
             'ungaged area',
 }
+HYBRID = 'Upstream natural flow, routed, plus local inflow'
+METHOD_NOTES[HYBRID] = ('natural flow of the upstream gages, routed to this gage, plus the inflow from the '
+                        'ungaged area: the water balance minus the routed inflows, averaged over 31 days '
+                        'except rises well above its noise (storms, early melt), which are kept daily.')
 NOT_ESTIMATED = 'Not estimated: unrecorded transfers into this basin make the natural flow unreliable'
 
 
+def is_hybrid(b):
+    return 'routing_mode' in b and b['routing_mode'] == 'hybrid'
+
+
 def method_text(b):
-    """'Water balance' or 'Upstream natural flow, routed and scaled' (with water-year counts when a
-    reservoir basin uses both)."""
+    """'Water balance', 'Upstream natural flow, routed and scaled' or, with hybrid routing, 'Upstream
+    natural flow, routed, plus local inflow' (with water-year counts when a reservoir basin uses both)."""
     if b['method'] == 'not_estimated':
         return NOT_ESTIMATED, None
+    routed = HYBRID if is_hybrid(b) else ROUTED
     n_r = int(b['wy_routing']) if 'wy_routing' in b and pd.notna(b['wy_routing']) else 0
     n_w = int(b['wy_water_balance']) if 'wy_water_balance' in b and pd.notna(b['wy_water_balance']) else 0
     if n_r and n_w:
         wy = lambda n: f"{n} water year{'s' if n != 1 else ''}"
-        return (f"{ROUTED} ({wy(n_r)}); {WATER_BALANCE} ({wy(n_w)})",
-                f"{ROUTED}: {METHOD_NOTES[ROUTED]}. {WATER_BALANCE}: {METHOD_NOTES[WATER_BALANCE]}.")
-    m = ROUTED if n_r else WATER_BALANCE
+        return (f"{routed} ({wy(n_r)}); {WATER_BALANCE} ({wy(n_w)})",
+                f"{routed}: {METHOD_NOTES[routed]}. {WATER_BALANCE}: {METHOD_NOTES[WATER_BALANCE]}.")
+    m = routed if n_r else WATER_BALANCE
     return m, METHOD_NOTES[m].capitalize() + '.'
 
 
@@ -622,7 +645,7 @@ with ui.card(fill=False):
             dist_note = "no irrigated land mapped; basin median used"
         cu_note = "share of diverted water consumed by crops; the rest returns to the stream"
         n_w = b['wy_water_balance'] if 'wy_water_balance' in b and pd.notna(b['wy_water_balance']) else 1
-        if b['method'] == 'below_reservoir' and n_w == 0:
+        if b['method'] == 'below_reservoir' and n_w == 0 and not is_hybrid(b):
             # every year routed: the estimate comes from the inflow basins and their own parameters
             unused = " (not used here: the estimate comes from the inflow basins)"
             dist_note += unused
@@ -650,8 +673,9 @@ with ui.card(fill=False):
                 first, last = span.split('-')
                 years = f"water year {first}" if n == '1' else f"{n} water years between {first} and {last}"
                 rows.append(ui.tags.li(f"{g} – {gage_names.get(g, '')} (used in {years})"))
-            share = (f"Gaged inflows carry a median {b['median_frac_in']:.0%} of the outflow; "
-                     "the total is scaled up to cover ungaged area."
+            rest = ("the rest is the ungaged area's inflow from the water balance." if is_hybrid(b)
+                    else "the total is scaled up to cover ungaged area.")
+            share = (f"Gaged inflows carry a median {b['median_frac_in']:.0%} of the outflow; {rest}"
                      if pd.notna(b['median_frac_in']) else None)
             parts += [
                 ui.div("Inflow gages used", class_="text-muted", style="font-size: 0.75rem; margin-top: 10px;"),

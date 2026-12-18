@@ -14,7 +14,7 @@ outputs are reused as static inputs. Only data that changes over time is automat
 - **`shiny-app/ucol_natural/`**: the app and its data pipeline. **New work goes here.**
   - `app.py`: Shiny for Python (Express) app. ipyleaflet map (UCOL, gages, basins, diversions,
     reservoirs) and a Plotly hydrograph: observed (`Q_unfilled_*`), estimated natural
-    (`Q_NAT2_*`), reservoir storage change in black on water-balance days (`storage_change_cfs`,
+    (`Q_NAT2_*`), reservoir storage change as a solid black line (2026-12-18) (`storage_change_cfs`,
     `nat_method`; USBR natural flow is no longer drawn, 2026-12-15), stacked consumptive use; CSV download.
     A "Basin details" card below both panels reads `timeseries/basin_info.csv`: method "Water balance"
     or "Upstream natural flow, routed and scaled" (with water-year counts when a basin uses both,
@@ -141,6 +141,20 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
   off-trend). Tried first and not adopted: |dS| < 5% replaced by the mean of nearby small days (not
   mass-conserving, up to 1,121 af); merged blocks; spreading each small day over +-3 days (no effect).
   Test figure: session scratchpad `trend_ds_winter.png`.
+  **Replaced 2026-12-18 (Will) by the resolution filter** (`naturalize.ds_resolution_filter`,
+  `storage_resolution_cfs`; `smooth_small_changes` deleted): storage records move in fixed level steps, so each
+  reservoir's resolution q = 5th percentile of its non-zero |daily change| (af, since 2010; Powell 804 cfs, Granby 36,
+  Shadow Mountain 6.7, Stateline 1.5). Deviations of dS from its 15-day running median beyond 3q (rises and drops) for
+  >= 2 days are kept daily (extended while the deviation keeps its sign); the rest is a 15-day running mean (volume
+  conserving; edge drift only, Powell 1,640 af over the record). Runs after qc_storage and interpolation, before
+  evaporation and routing. Prototype at 4 gages (`scripts/v3/ds_resolution_filter.py`, `plots/QC/ds_resolution_filter*`):
+  winter day-to-day change of water-balance Q_NAT2 Granby 40 -> 28 cfs, Lees Ferry 1,787 -> 1,058, Price at Woodside
+  12.9 -> 8.5, East Fork Smiths Fork 1.2 -> 0.7 (Stateline's real swings kept). Tested and not adopted: the filter on
+  raw storage instead of qc_storage (level shifts and dropouts are hundreds of q, so it keeps them: Lees Ferry negative
+  volume 1,115 -> 8,300 af/yr); dropping the hybrid's leftover filter once dS is filtered (Lees Ferry routed-day
+  roughness 856 -> 1,399 cfs, the leftover carries flow, diversion and routing-timing noise too). Known: ~10 small
+  reservoirs report storage so finely that q ~ 0 and nothing is filtered (M&S, Midview, Lapoint, Overland).
+  Pre-change outputs in `pipeline/data/prod_before_dsfilter/`.
   Production (2026-12-17): negative days 31,535 -> 31,494 (106 gages), means within -0.02..+0.05%;
   winter |day-to-day change| of Q_NAT2: Fryingpan nr Ruedi 7.3 -> 3.8 cfs, Colorado nr Granby 52 -> 41,
   Los Pinos at La Boca 22.8 -> 21.5. Pre-change outputs in `prod_before_trend/`. 711 pairs, median K
@@ -284,6 +298,28 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
     inflow set covering >= 33% of the area, used when frac_in > 0.75 (`FRAC_IN_MIN`; was 0.5).
     Otherwise the shortest-record gage is dropped and the set reselected. frac_in > 1 is allowed
     (riparian ET, channel losses, unaccounted CU).
+  - **Hybrid routing (in production since 2026-12-18, Will; `naturalize.hybrid_local_filter`; no switch, the scaled-only path was removed 2026-12-18):** on routed
+    water years Q_NAT2 = G + filtered leftover instead of G / frac_in. G = Σ Muskingum-routed inflow Q_NAT2
+    (unscaled); leftover = `nat2_water_balance_unclipped_cfs` − G (the ungaged area's inflow + noise);
+    `hybrid_local_filter`: sigma = robust SD of the leftover's day-to-day changes per calendar month;
+    rises >= 3 sigma (`HYBRID_K`) above its 31-day running median (`HYBRID_WIN`) for >= 2 days are events,
+    kept daily (extended to where they meet the median); everything else, dips included, is a 31-day
+    running mean (volume conserving). Water balance missing -> scaled value. Smallest basin first, so
+    routed inflows are themselves hybrid. frac_in still picks the routed years (> 0.75) and drives the
+    inflow leave-one-out validation (which still tests the scaling). Extra columns in naturalized_full:
+    `Q_NAT2_scaled_cfs` (old routing, also in timeseries/, not drawn in the app),
+    `G_routed_inflow_cfs`, `local_inflow_raw_cfs`, `local_inflow_cfs`, `local_inflow_event`;
+    nat_results: `routing_mode`, `hybrid_event_days`, `hybrid_neg_days`, `scaled_neg_days`,
+    `hybrid_fallback_days`; basin_info: `routing_mode` (app method label "Upstream natural flow, routed,
+    plus local inflow"). Why: frac_in scaling gave the ungaged area the gaged headwaters' seasonal shape
+    (Greendale: routing 650 cfs below USBR in Mar-Apr, water balance within 60) and missed storms and early
+    melt below the inflow gages (Lees Ferry Oct 2010, Blacks Fork above Smiths Fork Apr 2019). Accepted cost:
+    negative natural flow where the leftover is negative for months (Uncompahgre at Delta dry years,
+    Blacks Fork above Smiths Fork, Blue below Dillon WY1989-93); dips are always smoothed, so inflow peaks
+    that the outlet doesn't see are kept (Blacks Fork WY2019 peak ~1,930 vs water balance ~1,200 cfs).
+    Prototype, tests and figures: `scripts/v3/hybrid_local_inflow.py` (leave-one-out,
+    `plots/hybrid_loo_validation.pdf`), `plot_hybrid_method.py`, `plot_hybrid_components.py`,
+    `routing_vs_waterbalance_hydrographs.py --methods`. Pre-hybrid outputs in `pipeline/data/prod_before_hybrid/`.
   - A year without routing is NaN when the trigger reservoirs lacking storage that year (< 80% of
     days, `STORAGE_YEAR_MIN_FRAC`) swing >= 5% of the basin's mean annual natural flow
     (`STORAGE_MISSING_MAX_PCT`); before McPhee, Ridgway and Lake Nighthorse first filled their
