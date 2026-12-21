@@ -65,6 +65,7 @@ DIST_MATRIX_PATH = SPATIAL_DIR / "dist_matrix.csv"
 USBR_NAT_FLOWS_PATH = SPATIAL_DIR / "usbr_nat_flows.csv"
 # trigger reservoirs: storage record (USBR HydroData, CDSS, Utah DWRi) and > 1,000 af (storage.py)
 STORAGE_SITES_PATH = SPATIAL_DIR / "storage_reservoirs.csv"
+GRAND_DAMS_PATH = SPATIAL_DIR / "grand_dams_ucol.parquet"   # GRanD / Global Dam Watch dam points (grand_storage.py)
 SITE_NAMES_PATH = SPATIAL_DIR / "site_names.csv"      # official site IDs and names for the app popups (site_names.py)
 RES_GAGE_DIST_PATH = SPATIAL_DIR / "reservoir_gage_dist.csv"   # km, trigger reservoir -> downstream gage (nhd_dist_matrix.py --reservoirs)
 

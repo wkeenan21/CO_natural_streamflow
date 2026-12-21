@@ -21,9 +21,11 @@ deleted from the caches, outputs and `timeseries/` on 2026-12-21; the dataset co
     reservoirs) and a Plotly hydrograph: observed (`Q_unfilled_*`), estimated natural
     (`Q_NAT2_*`), reservoir storage change as a solid black line (2026-12-18) (`storage_change_cfs`,
     `nat_method`; USBR natural flow is no longer drawn, 2026-12-15), stacked consumptive use; CSV download.
-    A "Basin details" card below both panels reads `timeseries/basin_info.csv`: method "Water balance"
-    or "Upstream natural flow, routed and scaled" (with water-year counts when a basin uses both,
-    `wy_routing` / `wy_water_balance`); irrigation efficiency and distance only where irrigation is diverted.
+    A "Basin details" card below both panels reads `timeseries/basin_info.csv`: method "Water Balance"
+    or "Routing" (with water-year counts when a basin uses both, `wy_routing` / `wy_water_balance`; no
+    method caption or inflow-gage list since 2026-12-21); irrigation efficiency and distance only where irrigation is diverted.
+    Consumptive use and storage change are drawn only on days with observed or natural flow (2026-12-21; Big Sandy
+    showed CU alone); the plot subtitle warns when the displayed natural flow goes below zero.
     Standard-method basins with irrigation have "Adjust Parameters": users set the irrigation CU
     factor (labeled "irrigation efficiency" in the app; same value) and irrigated-land-to-stream distance, and "Recompute Natural Flow" reruns the
     irrigation step (`naturalize.recompute_irrigation`, same formula as the pipeline; reproduces
@@ -226,6 +228,16 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
   are 849-1,302 mm/yr everywhere; the earlier "impossible" depths came from dividing E_volume by the wrong area.
   `plots/dri_evap_doy.pdf`: day-of-water-year curves per DRI reservoir (3-harmonic fit, median R2 0.71 daily / 0.92
   monthly; annual total -22 mm/yr per 100 m elevation, r -0.78).
+- `grand_storage.py` (2026-12-21, Will; exploratory, not used by naturalize.py): reservoir storage per basin from GRanD,
+  independent of our storage records, to choose a regulation threshold. Dams from Global Dam Watch v1.0 on Earth Engine
+  (GRAND_ID > 0 = GRanD; 62 GRanD dams in UCOL) -> `spatial_data/grand_dams_ucol.parquet`; per basin GRanD capacity /
+  mean annual Q_NAT2 (`grand_dor_pct`), the same for our trigger reservoirs and for all GDW dams
+  -> `spatial_data/basin_grand_storage.csv`. HydroATLAS `dor_pc_pva` (in attributes/) was rejected: GRanD-only, and
+  as extracted it gives tributary gages mainstem storage (Roan Creek 1,483 Mm3) and 0 below dams (Taylor Park, Dillon).
+  49 GRanD dams match a trigger reservoir within 3 km (median capacity ratio 0.98); 13 have no storage record in any
+  of our sources, untracked >= 5% of flow at 12 basins (Stagecoach 62.5% at Yampa below Stagecoach, Narraguinnep at
+  McElmo Creek, Elkhead Creek, Johnson at Fremont nr Bicknell, Bottle Hollow at Uinta at Randlett, Onion Valley/Gould
+  at Smith Fork nr Lazear). GRanD lacks Ridgway, Wolford Mountain, Crystal and Currant Creek.
 - `elev_curve_evap.py` (2026-12-17, Will; **in production**: `naturalize.EVAP_CURVE`, run by `update_inputs.py` evap
   after `donor_reservoir_evap.download_depth` (DRI E_hs + area_m2 to `data/evap/depth/`, 30-day window after the first run);
   `--loo` reruns the test and figure): evaporation for the 41 trigger reservoirs without DRI (natural lakes Fremont, Willow,
@@ -330,11 +342,25 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
     Prototype, tests and figures: `scripts/v3/hybrid_local_inflow.py` (leave-one-out,
     `plots/hybrid_loo_validation.pdf`), `plot_hybrid_method.py`, `plot_hybrid_components.py`,
     `routing_vs_waterbalance_hydrographs.py --methods`. Pre-hybrid outputs in `pipeline/data/prod_before_hybrid/`.
-  - A year without routing is NaN when the trigger reservoirs lacking storage that year (< 80% of
-    days, `STORAGE_YEAR_MIN_FRAC`) swing >= 5% of the basin's mean annual natural flow
-    (`STORAGE_MISSING_MAX_PCT`); before McPhee, Ridgway and Lake Nighthorse first filled their
-    storage change counts as 0, not missing (`FIRST_FILL`). The old short-record NaN rule and
-    the NHD-polygon trigger (`RES_INSIDE_FRAC`) are gone.
+  - **Unmonitored-capacity rule (2026-12-21, Will; `UNMONITORED_MAX_PCT` = 10):** any water year, routed or not
+    (the hybrid leftover carries missing storage change), is NaN when the capacity of reservoirs without storage
+    data that year is >= 10% of the basin's mean annual natural flow (record mean of the water balance, before
+    NaN). Unmonitored = trigger reservoirs without storage that year (< 80% of days, `STORAGE_YEAR_MIN_FRAC`;
+    before McPhee, Ridgway and Lake Nighthorse first filled they count as present, `FIRST_FILL`) + the 13 GRanD
+    reservoirs with no storage record in any source (`load_unmonitored_reservoirs`: GRanD dams in
+    `grand_dams_ucol.parquet` > 3 km from every trigger reservoir; Stagecoach, Narraguinnep, Elkhead Creek,
+    Johnson, Kenney/Taylor Draw, Gould, Gurley, Pelican Lake, Long Park, Recapture Creek, Texasgulf Tailings,
+    Williams Creek, Bottle Hollow), from the water year after GRanD's YEAR_DAM, at GRanD capacity;
+    `unmonitored_reservoirs`, `wy_nan_routed` in nat_results.csv. Replaced the swing rule (trigger reservoirs
+    lacking storage in a non-routed year swinging >= 5% of flow). Chosen over "tracked capacity / total
+    capacity > 0.9", which ignores flow and blanked whole records where the unmonitored reservoirs are small
+    relative to the river (Whiterocks, Piedra, Yampa nr Maybell, San Miguel at Uravan; estimate 7,323 vs
+    8,111 gage-years). Routing selection still uses the 5% swing test. A reservoir counts only from the water
+    year after its dam was built (`trigger_dam_years`: GRanD YEAR_DAM of the nearest GRanD dam within 3 km, 50 of
+    83 triggers, + `DAM_YEAR_MANUAL` Wolford Mountain 1995). The natural lakes (`EVAP_CURVE_SKIP`: Fremont,
+    Boulder, Willow, New Fork) never count. Capacity stays record-based (`storage.capacity`, option 2, Will):
+    GRanD's is far below the records at Morrow Point (42,157 vs 117,217 af), Fontenelle, McPhee, Navajo, Big Sand
+    Wash, Powell, so it would make QC delete real storage; GRanD capacity is used only for the 13 without records.
   Why: at the 13 gages with USBR natural flows the water balance matched USBR monthly as well
   as routing (`scripts/v3/routing_vs_waterbalance_daily.py`), but routing is kept where data
   allow because it is more physically defensible (and smoother below big dams). Per-day method

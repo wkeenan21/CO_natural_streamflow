@@ -27,8 +27,10 @@ record from USBR HydroData, CDSS or Utah DWRi, > 1,000 af) inside the basin.
                 water years of overlap, used when frac_in > FRAC_IN_MIN (see reservoir_naturalize).
                 The routed years then use hybrid routing: routed inflows (unscaled) + the filtered
                 leftover water balance; the scaled value is kept in Q_NAT2_scaled_cfs.
-                Other years use the water balance, or NaN when the trigger reservoirs without
-                storage that year swing >= STORAGE_MISSING_MAX_PCT of mean annual natural flow.
+                Other years use the water balance.
+                Any year (routed or not) is NaN when unmonitored reservoir capacity that year (trigger
+                reservoirs without storage that year + GRanD reservoirs with no storage record, built
+                before the year) is >= UNMONITORED_MAX_PCT of mean annual natural flow (since 2026-12-21).
   nat_method   per day: routing / water_balance / none (full outputs only).
   Q_NATUSBR_cfs  USBR monthly natural flow spread to daily, for comparison.
 
@@ -109,10 +111,23 @@ HYBRID_K = 3.0
 HYBRID_MIN_RUN = 2
 # Reservoir basin (tries routing) = trigger reservoirs' median annual storage swing (water-year
 # max - min, storage.median_annual_swing; capacity when a reservoir has no full water year) >= this
-# % of mean annual natural flow. In a water year without routing, the basin is NaN when the trigger
-# reservoirs lacking storage that year swing >= this %. Was capacity at 10% until 2026-12-14: swing
-# measures how much a reservoir actually shifts flow (median 50% of capacity).
+# % of mean annual natural flow. Was capacity at 10% until 2026-12-14: swing measures how much a
+# reservoir actually shifts flow (median 50% of capacity). Until 2026-12-21 it was also the NaN-year rule
+# (trigger reservoirs lacking storage in a non-routed year swinging >= 5% -> NaN).
 STORAGE_MISSING_MAX_PCT = 5.0
+# NaN-year rule (2026-12-21, Will): a water year, routed or not, is NaN when the capacity of the reservoirs
+# without storage data that year is >= this % of the basin's mean annual natural flow (record mean, before
+# any NaN). Unmonitored = trigger reservoirs without storage that year (STORAGE_YEAR_MIN_FRAC; FIRST_FILL
+# years count as present) + GRanD reservoirs with no storage record in any source (GRanD dams > PAIR_DIST_M
+# from every trigger reservoir; 13: Stagecoach, Narraguinnep, Elkhead Creek, Johnson, ...), from the water
+# year after GRanD's YEAR_DAM, at GRanD capacity. Routed years too: the hybrid leftover carries their storage
+# change. Capacities: storage_reservoirs.csv capacity_af (record-based) / GRanD CAP_MCM for the 13 (GRanD is
+# below the records at Morrow Point, Fontenelle, McPhee, Navajo, so it is not used for tracked reservoirs).
+# A reservoir counts only from the water year after its dam was built (GRanD YEAR_DAM of the nearest GRanD dam
+# within PAIR_DIST_M, else DAM_YEAR_MANUAL; unknown = always counts). The natural lakes (EVAP_CURVE_SKIP) never
+# count: most of their storage change would happen without the outlet dam.
+UNMONITORED_MAX_PCT = 10.0
+DAM_YEAR_MANUAL = {'Wolford Mtn Reservoir': 1995}   # not in GRanD
 # a reservoir has storage in a water year when >= this share of its days have a storage change
 STORAGE_YEAR_MIN_FRAC = 0.8
 # Trigger-reservoir storage change (storage.py: QC'd, interpolated, daily difference) is used as is,
@@ -461,6 +476,30 @@ def load_storage():
     return sites, dS, has
 
 
+def load_unmonitored_reservoirs(sites):
+    """GRanD reservoirs with no storage record (no trigger reservoir within PAIR_DIST_M), EPSG:5070:
+    name, cap_af (GRanD CAP_MCM), year_dam."""
+    import geopandas as gpd
+    g = gpd.read_parquet(C.GRAND_DAMS_PATH).to_crs(C.PROJ_CRS)
+    g = g[g['GRAND_ID'] > 0]
+    near = g.geometry.apply(lambda p: sites.distance(p).min())
+    g = g[near > PAIR_DIST_M]
+    name = g['RES_NAME'].where(g['RES_NAME'] != '', g['DAM_NAME'])
+    return gpd.GeoDataFrame({'name': name.values, 'cap_af': g['CAP_MCM'].clip(lower=0).values * 810.7132,
+                             'year_dam': g['YEAR_DAM'].values}, geometry=g.geometry.values, crs=C.PROJ_CRS)
+
+
+def trigger_dam_years(sites):
+    """{trigger reservoir: year its dam was built}: GRanD YEAR_DAM of the nearest GRanD dam within
+    PAIR_DIST_M, else DAM_YEAR_MANUAL; reservoirs with neither are left out (always count)."""
+    import geopandas as gpd
+    g = gpd.read_parquet(C.GRAND_DAMS_PATH).to_crs(C.PROJ_CRS)
+    g = g[(g['GRAND_ID'] > 0) & (g['YEAR_DAM'] > 0)]
+    j = gpd.sjoin_nearest(sites[['name', 'geometry']], g[['YEAR_DAM', 'geometry']], distance_col='m')
+    j = j[j['m'] <= PAIR_DIST_M].sort_values('m').drop_duplicates('name')
+    return {**dict(zip(j['name'], j['YEAR_DAM'].astype(int))), **DAM_YEAR_MANUAL}
+
+
 def storage_resolution_cfs(s):
     """Measurement resolution of a raw storage record (cfs): DS_RES_QUANTILE quantile of its non-zero
     |daily change| (af), from 2010 on when that has > 365 such days, else the whole record."""
@@ -707,6 +746,9 @@ def load_inputs():
     inp['brdf'] = load_usbr_natural_flows()
     inp['div_gap_days'] = load_diversion_gap_days(GAP_MISSING_DIVERSIONS)
     inp['storage_sites'], inp['storage_dS'], inp['storage_has'] = load_storage()
+    inp['unmonitored'] = load_unmonitored_reservoirs(inp['storage_sites'])
+    inp['dam_year'] = trigger_dam_years(inp['storage_sites'])
+    print(f"unmonitored GRanD reservoirs: {len(inp['unmonitored'])} ({', '.join(inp['unmonitored']['name'])})")
     if EVAP_IN_STORAGE:
         # reservoir evaporation joins its trigger reservoir's storage change (after the noise smoothing,
         # before routing): a storage drop that is only evaporation then nets to ~0 in natural flow
@@ -988,16 +1030,20 @@ def naturalize_gage(gage, inp, nat_store):
     if swing_pct >= STORAGE_MISSING_MAX_PCT or ('below' in name and 'reservoir' in name):
         routed = reservoir_naturalize(gage, df, rd, basins.loc[[gage]], area, inp, nat_store)
 
-    # ---- years with neither routing nor enough storage data -> NaN ----
+    # ---- years with too much unmonitored reservoir capacity -> NaN (routed years too) ----
     wyi = df.index.year + (df.index.month >= 10)
     has = inp['storage_has']
+    unmon = inp['unmonitored']
+    unmon = unmon[unmon.within(bgeom)]
+    rd['unmonitored_reservoirs'] = ';'.join(f"{n}:{int(y)}" for n, y in zip(unmon['name'], unmon['year_dam']))
     nan_years = []
-    for y in sorted(set(wyi[df['Q_cfs'].notna().values])):
-        if y in routed:
-            continue
-        miss = [n for n in res_names if not bool(has[n].get(y, False))]
-        if res_names and flow_af > 0 and 100 * swing[miss].sum() / flow_af >= STORAGE_MISSING_MAX_PCT:
+    for y in sorted(set(wyi[df['Q_cfs'].notna().values]) | routed):
+        miss = [n for n in res_names if not bool(has[n].get(y, False)) and n not in EVAP_CURVE_SKIP
+                and inp['dam_year'].get(n, 0) < y]
+        cap_missing = capacity[miss].sum() + unmon.loc[unmon['year_dam'] < y, 'cap_af'].sum()
+        if flow_af > 0 and 100 * cap_missing / flow_af >= UNMONITORED_MAX_PCT:
             nan_years.append(y)
+    rd['wy_nan_routed'] = len(set(nan_years) & routed)
     if nan_years:
         sel = np.isin(wyi, nan_years)
         df.loc[sel, 'Q_NAT2_cfs'] = np.nan

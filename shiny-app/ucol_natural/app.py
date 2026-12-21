@@ -487,6 +487,12 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
             
             fig = go.Figure()
             df['date'] = pd.to_datetime(df['date']).dt.strftime('%Y-%m-%d')
+            # consumptive use and storage change are drawn only on days with observed or natural flow
+            # (e.g. Big Sandy: diversion records continue where the gage has no flow record)
+            has_flow = pd.Series(False, index=df.index)
+            for c in (q_obs, f'Q_NAT2_{unit}'):
+                if c in df.columns:
+                    has_flow |= df[c].notna()
 
             # order it by precedence then reverse it so the labels work
             cu_types = ['irrigation', 'intrabasin', 'evap', 'interbasin', 'transbasin', 'municipal', 'industrial', 'hydropower']
@@ -511,7 +517,7 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
                         stack_name = 'negative_stack'
                         
                     fig.add_trace(go.Scatter(
-                        x=df['date'], y=df[col_name],
+                        x=df['date'], y=df[col_name].where(has_flow),
                         name=cu_labels[cu_type], mode='lines',
                         line=dict(width=0.5, color=CU_COLORS.get(cu_type, '#cccccc')),
                         stackgroup=stack_name, 
@@ -527,10 +533,13 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
                     line=dict(color='forestgreen', width=2),
                     hovertemplate='<b>estimated natural flow</b><br> %{y:.1f} ' + unit + '<extra></extra>'
                 ))
+                notes = []
                 if np.all(df[q_nat2].isna()):
-                    subtitle=dict(text='NOTE: Not enough data for naturalization at this gage', font=dict(size=12))
-                else:
-                    subtitle=dict()
+                    notes.append('NOTE: Not enough data for naturalization at this gage')
+                elif (df[q_nat2] < 0).any():
+                    notes.append('NOTE: Natural flow estimates may go below zero due to model uncertainty. '
+                                 'This indicates very low or zero natural flow.')
+                subtitle = dict(text='<br>'.join(notes), font=dict(size=12)) if notes else dict()
                 if 'Q_NAT2_default_cfs' in df.columns:
                     p = custom_params.get()
                     fig.add_trace(go.Scatter(
@@ -538,40 +547,23 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
                         mode='lines', line=dict(color='forestgreen', width=1.5, dash='dot'), opacity=0.6,
                         hovertemplate='<b>default natural flow</b><br> %{y:.1f} ' + unit + '<extra></extra>'
                     ))
-                    subtitle = dict(text=(f"Natural flow recomputed with irrigation efficiency {p['cu']:.2f} and "
-                                          f"{p['a_ft'] / M_TO_FT:,.0f} m irrigated land to stream "
-                                          "(dotted: default estimate)"), font=dict(size=12))
+                    notes.insert(0, f"Natural flow recomputed with irrigation efficiency {p['cu']:.2f} and "
+                                    f"{p['a_ft'] / M_TO_FT:,.0f} m irrigated land to stream "
+                                    "(dotted: default estimate)")
+                    subtitle = dict(text='<br>'.join(notes), font=dict(size=12))
             else:
                 subtitle=dict()
 
-            q_scaled = f'Q_NAT2_scaled_{unit}'   # present (on routed days) where hybrid routing ran
-
-            # reservoir storage change (+ = filling). Water-balance days: added to natural flow (solid).
-            # Routing days: natural flow is built from upstream gages (scaled) or from them plus the
-            # filtered leftover water balance (hybrid), which carries storage change only after filtering.
-            # Solid black on both.
+            # reservoir storage change (+ = filling), solid black
             ds_col = f'storage_change_{unit}'
             if ds_col in df.columns:
-                ds = df[ds_col]
-                method = df['nat_method'] if 'nat_method' in df.columns else pd.Series('water_balance', index=df.index)
-                hybrid = q_scaled in df.columns and df[q_scaled].notna().any()
-                routed_name, routed_note = (
-                    ('reservoir storage change (routed days, filtered)',
-                     'enters natural flow only through the filtered local inflow') if hybrid else
-                    ('reservoir storage change (routed days, not used)',
-                     'not used: natural flow routed from upstream gages'))
-                # loop variable is ds_name, not name: name holds the river name used in the plot title
-                for m, ds_name, note in (
-                        ('water_balance', 'reservoir storage change', 'added to natural flow'),
-                        ('routing', routed_name, routed_note)):
-                    s = ds.where(method == m)
-                    if (s.fillna(0) != 0).any():
-                        fig.add_trace(go.Scatter(
-                            x=df['date'], y=s, name=ds_name, mode='lines',
-                            line=dict(color='black', width=1),
-                            hovertemplate=f'<b>reservoir storage change</b> (+ = filling; {note})<br>%{{y:.1f}} '
-                                          + unit + '<extra></extra>'
-                        ))
+                ds = df[ds_col].where(has_flow)
+                if (ds.fillna(0) != 0).any():
+                    fig.add_trace(go.Scatter(
+                        x=df['date'], y=ds, name='reservoir storage change', mode='lines',
+                        line=dict(color='black', width=1),
+                        hovertemplate='<b>reservoir storage change</b><br>%{y:.1f} ' + unit + '<extra></extra>'
+                    ))
 
             # observed flow last so it is drawn on top of the CU shading (e.g. transbasin imports)
             if q_obs in df.columns:
@@ -595,18 +587,8 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
             # go again
             return fig
 # BOTTOM PANEL: parameters of the selected basin
-WATER_BALANCE = 'Water balance'
-ROUTED = 'Upstream natural flow, routed and scaled'
-METHOD_NOTES = {
-    WATER_BALANCE: 'observed flow + consumptive use + reservoir storage change, with lagged '
-                   'irrigation return flows',
-    ROUTED: 'natural flow of the upstream gages, routed to this gage and scaled up to cover the '
-            'ungaged area',
-}
-HYBRID = 'Upstream natural flow, routed, plus local inflow'
-METHOD_NOTES[HYBRID] = ('natural flow of the upstream gages, routed to this gage, plus the inflow from the '
-                        'ungaged area: the water balance minus the routed inflows, averaged over 31 days '
-                        'except rises well above its noise (storms, early melt), which are kept daily.')
+WATER_BALANCE = 'Water Balance'
+ROUTED = 'Routing'
 NOT_ESTIMATED = 'Not estimated: unrecorded transfers into this basin make the natural flow unreliable'
 
 
@@ -615,19 +597,15 @@ def is_hybrid(b):
 
 
 def method_text(b):
-    """'Water balance', 'Upstream natural flow, routed and scaled' or, with hybrid routing, 'Upstream
-    natural flow, routed, plus local inflow' (with water-year counts when a reservoir basin uses both)."""
+    """'Water Balance' or 'Routing', with water-year counts when a basin uses both."""
     if b['method'] == 'not_estimated':
-        return NOT_ESTIMATED, None
-    routed = HYBRID if is_hybrid(b) else ROUTED
+        return NOT_ESTIMATED
     n_r = int(b['wy_routing']) if 'wy_routing' in b and pd.notna(b['wy_routing']) else 0
     n_w = int(b['wy_water_balance']) if 'wy_water_balance' in b and pd.notna(b['wy_water_balance']) else 0
     if n_r and n_w:
         wy = lambda n: f"{n} water year{'s' if n != 1 else ''}"
-        return (f"{routed} ({wy(n_r)}); {WATER_BALANCE} ({wy(n_w)})",
-                f"{routed}: {METHOD_NOTES[routed]}. {WATER_BALANCE}: {METHOD_NOTES[WATER_BALANCE]}.")
-    m = routed if n_r else WATER_BALANCE
-    return m, METHOD_NOTES[m].capitalize() + '.'
+        return f"{ROUTED} ({wy(n_r)}); {WATER_BALANCE} ({wy(n_w)})"
+    return ROUTED if n_r else WATER_BALANCE
 
 
 def info_item(label, value, note=None):
@@ -673,29 +651,10 @@ with ui.card(fill=False):
             items.append(info_item("Fit to USBR natural flow (monthly)",
                                    f"NSE {b['nse_usbr']:.2f}, bias {b['pbias_usbr']:+.0f}%"))
 
-        label, note = method_text(b)
         parts = [
-            ui.div(ui.span("Method: ", class_="text-muted"), label,
-                   ui.div(note, class_="text-muted", style="font-size: 0.75rem;") if note else None,
-                   style="margin-bottom: 8px;"),
+            ui.div(ui.span("Method: ", class_="text-muted"), method_text(b), style="margin-bottom: 8px;"),
             ui.div(*items, style="display: flex; flex-wrap: wrap; gap: 12px 24px;"),
         ]
-        if b['method'] == 'below_reservoir' and isinstance(b['inflow_gages'], str) and b['inflow_gages']:
-            rows = []
-            for entry in b['inflow_gages'].split(';'):
-                g, span, n = entry.split(':')
-                first, last = span.split('-')
-                years = f"water year {first}" if n == '1' else f"{n} water years between {first} and {last}"
-                rows.append(ui.tags.li(f"{g} – {gage_names.get(g, '')} (used in {years})"))
-            rest = ("the rest is the ungaged area's inflow from the water balance." if is_hybrid(b)
-                    else "the total is scaled up to cover ungaged area.")
-            share = (f"Gaged inflows carry a median {b['median_frac_in']:.0%} of the outflow; {rest}"
-                     if pd.notna(b['median_frac_in']) else None)
-            parts += [
-                ui.div("Inflow gages used", class_="text-muted", style="font-size: 0.75rem; margin-top: 10px;"),
-                ui.tags.ul(*rows, style="margin: 2px 0 4px 0; padding-left: 20px; font-size: 0.85rem;"),
-                ui.div(share, class_="text-muted", style="font-size: 0.75rem;") if share else None,
-            ]
         return ui.div(*parts)
 
     @render.ui
