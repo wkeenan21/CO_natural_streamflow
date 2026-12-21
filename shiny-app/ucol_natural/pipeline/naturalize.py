@@ -128,7 +128,7 @@ NEG_SMOOTH_DAYS = 7
 # Block-smoothing switch (storage change and the transfers paired with it): off since 2026-12-16
 # (Will, to troubleshoot with the actual dS in the app). Storage change is then raw daily.
 NEG_SMOOTHING = False
-# Winter (Oct-Apr) gaps in observed flow (<= 182 days) hold the last reading until the gage comes
+# Winter (Oct-Apr) gaps in observed flow (<= 183 days) hold the last reading until the gage comes
 # back on ('ffill', 2026-12-17, Will; was 'linear'). Summer gaps (<= 6 days) stay linear.
 FLOW_WINTER_FILL = 'ffill'
 # Gages whose observed flow gaps are never filled (2026-12-17, Will): Chaco Wash is ephemeral, so a
@@ -670,6 +670,7 @@ def load_inputs():
     # streamflow (cms), gap-filled the same way as the per-gage loop
     flow = pd.read_parquet(C.STREAMFLOW_PATH)
     flow.index = pd.to_datetime(flow.index).normalize()
+    flow = flow.loc[:C.end_date()]      # complete water years only
     flow = flow.rename(columns={c: C.fix_gage_id(c) for c in flow.columns})
     inp['flow'] = C.fill_discharge_data(flow, col_names=flow.columns, winter_method=FLOW_WINTER_FILL)
     for g in NO_FILL_GAGES & set(flow.columns):
@@ -785,10 +786,9 @@ def naturalize_gage(gage, inp, nat_store):
     df = df.rename(columns={gage: 'Q_cms', f'{gage}_filled': 'Q_filled_cfs'})
     # make another column that you won't fill
     df['Q_unfilled_cfs'] = np.where(df['Q_filled_cfs'], np.nan, df['Q_cms']) * C.CMS_TO_CFS
-    if gage not in NO_FILL_GAGES:
-        df = C.fill_discharge_data(df, col_names=['Q_cms'], winter_method=FLOW_WINTER_FILL)
-    else:
-        df['Q_cms_filled'] = False
+    # gaps were filled once in load_inputs. Until 2026-12-21 they were filled again here, which could
+    # fill the May-Sep rest of a gap over the summer limit once its Oct-Apr part was filled.
+    df['Q_cms_filled'] = False
     df['Q_cfs'] = df['Q_cms'] * C.CMS_TO_CFS
 
     # irrigation efficiency for this basin

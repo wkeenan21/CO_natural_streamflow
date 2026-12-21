@@ -1,10 +1,11 @@
 """
 Download / refresh every time-varying input the naturalization step needs.
 
-Meant to run once per day (e.g. a scheduled GitHub Action). Each dataset is
-cached in pipeline/data/, and after the first full download only a recent
-window is re-requested and merged in, so provisional values that get revised
-are updated without re-downloading the whole record.
+Run once a year, on or after October 1, to add the water year that just ended. Data
+always stop at September 30 of the last complete water year (common.end_date), whatever
+day this is run. Each dataset is cached in pipeline/data/, and after the first full
+download only the last two years (common.LOOKBACK_DAYS) are re-requested and merged in,
+so provisional values that were revised are updated without re-downloading everything.
 
     python pipeline/update_inputs.py                  # everything
     python pipeline/update_inputs.py --only streamflow evap storage
@@ -37,10 +38,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common as C
 import diversions
 
-# Default re-download windows (days before the last cached date)
-STREAMFLOW_LOOKBACK = 30     # USGS provisional data is revised for months
-DIVERSION_LOOKBACK = 30      # diversion records are often reported a year or more late
-EVAP_LOOKBACK = 30
+# Default re-download windows (days before the last cached date). The update is annual, so they must
+# reach well past one year (they were 30 days when daily updates were planned).
+STREAMFLOW_LOOKBACK = C.LOOKBACK_DAYS     # USGS provisional data is revised for months
+DIVERSION_LOOKBACK = C.LOOKBACK_DAYS      # diversion records are often reported a year or more late
+EVAP_LOOKBACK = C.LOOKBACK_DAYS
 
 
 # --------------------------------------------------------------------------
@@ -103,7 +105,7 @@ def update_streamflow(lookback_days=STREAMFLOW_LOOKBACK, full=False, chunk=50):
     if new.empty:
         raise RuntimeError("no streamflow downloaded; keeping the existing cache")
     new = new.sort_index()
-    flow = C.merge_window(old, new, start, end)
+    flow = C.merge_window(old, new, start, end).loc[:end]
     flow.index.name = "date"
     still_missing = [g for g in ids if g not in flow.columns]
     if still_missing:
@@ -189,6 +191,7 @@ def update_evap(lookback_days=EVAP_LOOKBACK, full=False):
             if old is not None and len(old):
                 new = pd.concat([old[old["date"] < start], new], ignore_index=True)
             new = new.drop_duplicates(subset="date", keep="last").sort_values("date")
+            new = new[new["date"] <= end]
             new.to_parquet(path, index=False)
         except Exception as e:
             n_fail += 1

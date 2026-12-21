@@ -261,7 +261,7 @@ def download(source, site_id, use_cache=False, delta=False):
     if not (use_cache and path.exists()):
         try:
             s = FETCH[source](site_id, USBR_DS_DATATYPE) if delta else FETCH[source](site_id)
-            s = s[~s.index.duplicated(keep="last")].sort_index()
+            s = s[~s.index.duplicated(keep="last")].sort_index().loc[:C.end_date()]
             s.rename("storage_af").rename_axis("date").to_csv(path)
         except Exception as e:
             print(f"  storage download failed for {source} {site_id}{' delta storage' if delta else ''}: {e}"

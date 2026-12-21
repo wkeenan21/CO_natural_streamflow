@@ -155,7 +155,7 @@ def fetch_nmose(row, start, end, api_key=None):
 
 
 def fetch_utdwr(row, start, end, api_key=None):
-    year = pd.Timestamp.today().strftime("%Y")
+    year = C.end_date().strftime("%Y")
     url = (f"https://www.waterrights.utah.gov/cgi-bin/dvrtview.exe?STATION_ID={row.utdwrID}"
            f"&RECORD_YEAR={year}&Modinfo=Daily_Comma")
     rr = requests.get(url, timeout=TIMEOUT)
@@ -297,6 +297,7 @@ def download_source(source, sites, sp_df, end, lookback_days, api_key=None):
                 new = cfg["fetch"](r, start, end, api_key)
                 new["discharge_cfs"] = pd.to_numeric(new["discharge_cfs"], errors="coerce")
                 new = new[~new.index.duplicated(keep="last")]
+                new = new[new.index <= end]      # some sources return their whole record
                 if cfg["incremental"] and cached is not None:
                     rec = C.merge_window(cached, new, start, end)
                 else:
@@ -375,7 +376,7 @@ def _plot_pages(pdf_path, items, plot_fn):
             fig, axes = plt.subplots(4, 2, figsize=(8.5, 11), dpi=100)
             for ax, item in zip(axes.flat, items[p:p + 8]):
                 plot_fn(ax, item)
-                ax.set_xlim([pd.to_datetime("1980-01-01"), pd.Timestamp.today()])
+                ax.set_xlim([pd.to_datetime("1980-01-01"), C.end_date()])
                 ax.xaxis.set_major_locator(mdates.YearLocator(10))
                 ax.xaxis.set_minor_locator(mdates.YearLocator(1))
                 ax.xaxis.set_major_formatter(mdates.DateFormatter('%Y'))
@@ -523,10 +524,28 @@ def fill_missing_diversion_records(mdf, sdf, sp_df1, fill_all_missing=False, mak
     return out
 
 
+# Records computed from others after filling, {column: (total, part taken out)}, floored at 0
+# (2026-12-21, Will): the Town of Cortez is supplied from the Dolores Tunnel and has its own record, so
+# the tunnel's irrigation is the tunnel minus Cortez (manual change 15, CLAUDE.md).
+DERIVED_RECORDS = {
+    "div_1362_irrigation": ("div_0147_intrabasin", "div_1091_municipal"),
+}
+
+
+def apply_derived_records(out):
+    """Set the DERIVED_RECORDS columns of the filtered and filled table."""
+    for col, (total, part) in DERIVED_RECORDS.items():
+        missing = [c for c in (total, part) if c not in out.columns]
+        if missing:
+            raise KeyError(f"{col} needs {missing}, not in the diversion table")
+        out[col] = (out[total] - out[part]).clip(lower=0)
+    return out
+
+
 # --------------------------------------------------------------------------
 # Driver
 # --------------------------------------------------------------------------
-def update_diversions(lookback_days=730, make_plots=False):
+def update_diversions(lookback_days=C.LOOKBACK_DAYS, make_plots=False):
     """Refresh all diversion records and write the filtered/filled daily table (cfs)."""
     if not C.DIVERSION_MASTER_CSV.exists():
         raise FileNotFoundError(
@@ -558,6 +577,7 @@ def update_diversions(lookback_days=730, make_plots=False):
     sdf = build_diversion_dataframe(tables)
     mdf = filter_diversion_records(sdf, spdf, make_plots=make_plots)
     out = fill_missing_diversion_records(mdf, sdf, spdf1, fill_all_missing=False, make_plots=make_plots)
+    out = apply_derived_records(out)
     out.to_parquet(C.DIVERSIONS_PATH)
     print(f"wrote {out.shape[1]} diversion records through {out.index.max().date()} to {C.DIVERSIONS_PATH}")
     return out

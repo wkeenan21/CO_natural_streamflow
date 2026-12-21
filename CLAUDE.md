@@ -10,6 +10,11 @@ Not everything here is automated, and it shouldn't all be. One-off steps (basin 
 gage selection, irrigation mapping, distance matrix, reservoir lists) were run once and their
 outputs are reused as static inputs. Only data that changes over time is automated.
 
+**Updated once a year, on or after October 1 (2026-12-21, Will).** Data end at September 30 of the last complete
+water year (`common.end_date()`), whatever day the scripts run; the current, incomplete water year is never
+downloaded, processed or shown in the app. There is no daily or nightly update. WY2027 data (Oct-Dec 2026) were
+deleted from the caches, outputs and `timeseries/` on 2026-12-21; the dataset covers WY1981-2026.
+
 ## Where the work lives
 - **`shiny-app/ucol_natural/`**: the app and its data pipeline. **New work goes here.**
   - `app.py`: Shiny for Python (Express) app. ipyleaflet map (UCOL, gages, basins, diversions,
@@ -46,7 +51,7 @@ outputs are reused as static inputs. Only data that changes over time is automat
 ## Data pipeline (`shiny-app/ucol_natural/pipeline/`)
 ```
 pip install -r shiny-app/ucol_natural/pipeline/requirements.txt
-python shiny-app/ucol_natural/pipeline/update_inputs.py   # daily: download/refresh inputs
+python shiny-app/ucol_natural/pipeline/update_inputs.py   # once a year, on or after Oct 1: download/refresh inputs
 python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<gage>.parquet
 ```
 - `common.py`: all paths and shared helpers (`fix_gage_id`, `fill_discharge_data`,
@@ -54,7 +59,8 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
 - `update_inputs.py`: USGS streamflow (pygeohydro NWIS, falling back to dataretrieval
   waterdata), diversions (`diversions.py`), DRI reservoir evap. Each is cached in
   `pipeline/data/` (gitignored). After the first full run, only a recent window is
-  re-downloaded and merged in (streamflow 120 d, diversions 730 d, evap 365 d). If a site
+  re-downloaded and merged in (`C.LOOKBACK_DAYS`, 730 d for streamflow, diversions and evap, so an annual run
+  picks up USGS approvals and late diversion records). If a site
   fails, its cached copy is used. Flags: `--only`, `--full`, `--plots`,
   `--refresh-evap-reservoirs`. `storage` (`storage.py`, 2026-12-11): daily storage of the 83
   trigger reservoirs, full record each run, from USBR HydroData (no key), CDSS telemetry
@@ -419,6 +425,7 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
      used. Putting it all in McElmo Creek (where it physically goes) took McElmo's
      natural flow to ~0 most of the year, and we only know the water stays in the San Juan. Raises
      the Dolores below McPhee by ~50 cfs, lowers Bluff by ~100 cfs; cancels at Lees Ferry.
+     **Superseded 2026-12-21, see step 15:** delivery point now in the McElmo Creek basin, with an irrigation point.
   2. **Basin polygons:** in `spatial_data/all_UCOL_basins.parquet`, Colorado near Cisco (09180500),
      at Potash (09185600) and at Hite (09328960) were missing the upper Dolores (each held only 43%
      of Slick Rock, 09168730). Each was unioned with Slick Rock and sliver holes filled (Cisco 59,930
@@ -481,7 +488,7 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
      of its stored water is no longer added back at the Mancos (Steinaker has its service canal 1216,
      Big Sand Wash its outlet canals). Column renamed by hand in `diversions_filtered_filled_cfs.parquet`
      and the `combined_diversion_*` files. Pre-change files in the session scratchpad
-     (`before_feeders/`). **The N: copy of the master table lacks edits 1, 3, 6 (and point 1359), 8, 11 (and point 1360), 12 and 13.**
+     (`before_feeders/`). **The N: copy of the master table lacks edits 1, 3, 6 (and point 1359), 8, 11 (and point 1360), 12, 13, 14 (and point 1361) and 15 (and points 1362-1364).**
   9. **Smoothing transfers taken out of reservoirs** (2026-12-15; a code rule, not an input edit, so
      nothing to change on N:). Tunnel records swing day to day (Adams Tunnel ~32 cfs/day in Aug-Nov)
      and don't cancel the storage change of the reservoir feeding them, so natural flow jumped up and
@@ -547,6 +554,41 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
      Reservoir storage change is ~0-3 cfs), so Jul-Aug natural flow (~25-35 cfs) goes negative on ~170 days
      each month over 36 years. All runs: negative days 27,748 -> 26,630 (98 gages); La Barge Nov 2013
      minimum -260 -> +191 cfs. Pre-change outputs in `prod_before_newfork/`.
+  14. **Navajo Indian Irrigation Project (NIIP) canal** (shortID 1131, USBR 451, `div_1131_intrabasin`), 2026-12-21:
+     irrigation -> intrabasin. Main canal out of Navajo Reservoir (~175,500 af/yr); delivery point 36.589925, -108.057787
+     (San Juan at Bolack Ranch basin, outside San Juan near Archuleta and at Bloomfield). As irrigation, 45% of its water
+     (~110 cfs mean, ~260 cfs in Jul-Aug) was assumed to return above Archuleta (09355500). **New irrigation point shortID
+     1361** (`div_1361_irrigation`, same USBR record, 36.589925, -108.05667, 100 m away) applies the delivered water, like
+     1359 and 1360. Tried first the same day: delivery at Cutter Reservoir (36.69062, -107.68258), which returned the
+     water above Bloomfield (median frac_in there 1.18, now 1.01). Test (San Juan basins only): Archuleta mean Q_NAT2
+     1,432 -> 1,540 cfs, negative days 152 -> 2, PBIAS vs USBR +1.9 -> +9.2%, NSE 0.990 -> 0.980; Bloomfield 798 -> 927 cfs,
+     negative days 75 -> 0; Farmington to Four Corners unchanged.
+  15. **Irrigation points for the Dolores and Sheley tunnels and the Fruitland Canal** (2026-12-21), found by checking every delivery point:
+     - Dolores Tunnel (147): delivery moved from 37.252006, -108.817627 to 37.45188, -108.5516, 100 m from the Town of Cortez
+       supply point (1091), in the McElmo Creek basin, with **new irrigation point shortID 1362** 100 m west of it. The
+       town is supplied from the tunnel, so the irrigation record is **tunnel minus Cortez, floored at 0**
+       (`diversions.DERIVED_RECORDS`, applied after filling on every update; 78,200 - 3,000 = 75,200 af/yr since WY1991).
+       Before, this consumptive use was missing at Bluff and Lees Ferry. McElmo Creek natural flow goes negative for
+       months a year: accepted (Will), the creek is mostly return flow. (37.375, -108.62 with the full tunnel record was
+       tried first the same day, same basins.)
+     - Sheley Tunnel (1143): **new irrigation point shortID 1363** (`div_1363_irrigation`, same UTDWR record, station 2885,
+       100 m from its delivery at Ken's Lake) for Spanish Valley. Mill Creek at Moab 10.0 -> 12.0 cfs. Ken's Lake is not a
+       trigger reservoir, so its storage delay is ignored.
+     - Fruitland Canal (190): **new irrigation point shortID 1364** (`div_1364_irrigation`, same CDSS record, WDID 4000549)
+       100 m from its delivery at Gould Reservoir, for Fruitland Mesa (Smith Fork nr Lazear basin). Gould is not a trigger
+       reservoir, so its storage delay is ignored.
+     - Not changed, still open: North Ditch (1195, to Huntington North Reservoir) has no recorded use of its water.
+     For steps 14-15 the records of 1361-1364 are copies (1362 less Cortez) in `diversions_filtered_filled_cfs.parquet`, the
+     `combined_diversion_records_*` CSVs and the raw folders until the next `update_inputs.py` run. Not on N: yet.
+     **Production rerun 2026-12-21** (steps 14-15, gap-limit fix with the 183-day winter limit, data to WY2026): negative days
+     30,057 -> 39,429 (97 gages), of which McElmo Creek 8,559 (two gages) and Hunter Creek at Aspen +558 (held winter flow
+     below the lagged return flow). Means: McElmo above Trail Canyon 50 -> 10 cfs, near the state line 71 -> 37; Bloomfield
+     +17%, Archuleta +7.6%, Smith Fork nr Lazear +9%, Bluff +2.2%; seasonal gages -5..-42% because held winter days
+     are now included. PBIAS vs USBR: Archuleta +9.2%, Bluff +11.8%, Lees Ferry +7.1 -> +7.4%, others within 1 point.
+     Known: Uinta at Randlett (09301500) lost its 5 years (WY2021-26 record): Lapoint Reservoir and Chepeta Lake (records
+     start Jan 2026) have no full water year, so their capacity stands in for their swing and together exceeds 5% of flow;
+     before, their swing came from the 2.5 months of WY2027. Pre-change inputs, caches and outputs (still with
+     WY2027) in `pipeline/data/prod_before_niip/`.
 - **Required inputs not in the repo yet:** `pipeline/inputs/diversions/` needs
   `ucrb_diversion_master_table.csv` and the `nmose_`, `utdwr_`, `cuwcd_` and
   `wyseo_historical_data/` folders, copied from
@@ -569,18 +611,19 @@ validation, added the 5% share rule, validation CSVs and `plot_inflow_validation
    old CSVs and delete the CSVs.
 2. Decide how to treat recent diversions. The USGS fill sets the end of a partly reported
    year to 0 (a fully missing year gets monthly means), so late-reporting sites show zero
-   diversions for recent weeks, and natural flow equals observed flow there. The app should
-   at least flag recent values as provisional.
+   diversions at the end of the last water year, and natural flow equals observed flow there. With
+   the annual update this affects the newest water year when it is pulled right on October 1; the
+   next year's run replaces it (730-day window). The app should at least flag that year as provisional.
 3. Fix `shiny-app/ucol_natural/requirements.txt` (still the Shiny template; `shared.py` is
    a template leftover too).
 4. Slim the timeseries data (drop columns the app never uses).
-5. Add a nightly GitHub Action: keys in repo Secrets, outputs published to a Release asset or
+5. Add a GitHub Action that runs once a year (October 1, or later in the fall so late records are in): keys in repo Secrets, outputs published to a Release asset or
    cloud storage, **not committed to git** (the repo history is already ~3 GB).
 6. Deployment plan: archive a frozen dataset plus code on Zenodo/HydroShare (DOI) for the
    paper; host the app on Posit Connect Cloud.
-7. **To do (paper):** write up the manual input changes (steps 1-13 under "MANUAL CHANGES TO
-   INPUTS") in the supporting information: the Dolores Tunnel, South Canal, Great Cut Dike and Cimarron Canal
-   reclassified as exports with their delivery points, the extra Great Cut Dike and Bostwick Park irrigation points,
+7. **To do (paper):** write up the manual input changes (steps 1-15 under "MANUAL CHANGES TO
+   INPUTS") in the supporting information: the Dolores Tunnel, South Canal, Great Cut Dike, Cimarron Canal and
+   NIIP canal reclassified as exports with their delivery points, the extra Great Cut Dike, Bostwick Park, NIIP, Montezuma Valley, Spanish Valley and Fruitland Mesa irrigation points,
    the basin polygon fixes, Ridgway Reservoir, the Loutsenhizer Arroyo removal and the feeder canals into off-channel reservoirs (step 8) and the smoothing of transfers taken out of
    reservoirs (step 9), each with why.
 
@@ -612,7 +655,7 @@ validation, added the 5% share rule, validation CSVs and `plot_inflow_validation
 
 ## Timeseries columns
 Unit suffix `_cms` / `_cfs` / `_mmd`. Key columns: `Q_cfs` (observed, gap-filled: `common.fill_discharge_data`,
-Oct-Apr gaps <= 182 days, May-Sep gaps <= 6 days; **since 2026-12-17 (Will) winter gaps are forward-filled**, holding
+Oct-Apr gaps <= 183 days (182 until 2026-12-21; 183 = Oct 1 - Mar 31 in a leap year), May-Sep gaps <= 6 days, missing days only (until 2026-12-21 the reading before the gap was counted too, so limits were one day short); **since 2026-12-17 (Will) winter gaps are forward-filled**, holding
 the last reading until the gage comes back on, `naturalize.FLOW_WINTER_FILL = 'ffill'`; summer gaps stay linear;
 storage still interpolates linearly. Vs linear, from the streamflow cache: 54,201 winter gage-days at 155 gages,
 mean flow -31..+20% (|change| > 2% at 18 gages, mostly seasonal gages that restart on the spring rise: Trail Creek

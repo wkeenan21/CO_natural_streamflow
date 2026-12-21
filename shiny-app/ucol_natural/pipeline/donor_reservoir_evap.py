@@ -51,7 +51,7 @@ def download_depth(lookback_days=None):
     h = {"api-key": C.env_key("DRI_EVAP_API_KEY")}
     url = "https://operevap.dri.edu/timeseries/daily/reservoirs/daterange"
     DEPTH_DIR.mkdir(exist_ok=True)
-    today = pd.Timestamp.today().normalize()
+    today = C.end_date()     # last complete water year
     n_fail = 0
     for n in gpd.read_parquet(C.EVAP_RESERVOIRS_PATH)["RES_NAME"].unique():
         path = DEPTH_DIR / f"{n.replace(' ', '_')}.parquet"

@@ -4,7 +4,7 @@ Shared paths, settings and helpers for the UCRB natural-flow data pipeline.
 The pipeline has two entry points, both run from anywhere (paths are resolved
 relative to this file, not the working directory):
 
-    python pipeline/update_inputs.py   # download/refresh streamflow, diversions, evap
+    python pipeline/update_inputs.py   # once a year, on or after October 1: refresh streamflow, diversions, evap, storage
     python pipeline/naturalize.py      # build natural-flow timeseries the app reads
 
 API keys are read from environment variables (never hard-code them):
@@ -71,6 +71,9 @@ RES_GAGE_DIST_PATH = SPATIAL_DIR / "reservoir_gage_dist.csv"   # km, trigger res
 # Settings
 # --------------------------------------------------------------------------
 START_DATE = pd.Timestamp("1979-10-01")
+# Annual update: days before the last cached date that are downloaded again, so USGS approvals and
+# diversion records reported a year or more late replace the provisional values.
+LOOKBACK_DAYS = 730
 PROJ_CRS = 5070                 # projected CRS for areas and spatial joins
 CMS_TO_CFS = 35.3147
 
@@ -83,8 +86,13 @@ MAX_VALIDATION_SHARE = 0.50
 
 
 def end_date() -> pd.Timestamp:
-    """Last day to request data for (today)."""
-    return pd.Timestamp.today().normalize()
+    """Last day of data: September 30 of the last complete water year.
+
+    The dataset is updated once a year, on or after October 1 (2026-12-21, Will). Whenever the scripts
+    are run, nothing from the current, incomplete water year is downloaded or written.
+    """
+    today = pd.Timestamp.today().normalize()
+    return pd.Timestamp(year=today.year if today.month >= 10 else today.year - 1, month=9, day=30)
 
 
 def ensure_dirs():
@@ -157,10 +165,10 @@ def df_to_geodataframe(df, lat_col="lat", lon_col="lon", crs="EPSG:4326", drop_l
     return gdf
 
 
-def fill_discharge_data(df: pd.DataFrame, col_names=("Q_cms",), winter_max_days=182,
+def fill_discharge_data(df: pd.DataFrame, col_names=("Q_cms",), winter_max_days=183,
                         summer_max_days=6, winter_method="linear") -> pd.DataFrame:
     """Fills missing values in a time series between the first and last valid dates:
-    - Winter months (Oct-Apr): Filled only if gap size <= winter_max_days (streamflow 182).
+    - Winter months (Oct-Apr): Filled only if gap size <= winter_max_days (streamflow 183: a full Oct 1 - Mar 31 shutdown, leap years included).
     - Non-winter months (May-Sep): Filled only if gap size <= summer_max_days (streamflow 6).
     Summer days are always linearly interpolated (in time). Winter days are too with
     winter_method="linear"; with "ffill" they hold the last reading before the gap (observed
@@ -184,9 +192,11 @@ def fill_discharge_data(df: pd.DataFrame, col_names=("Q_cms",), winter_max_days=
         is_summer = ~is_winter
         is_missing = df[col_name].isna() & valid_range_mask
 
-        # Group consecutive missing values to measure total continuous gap length
+        # Total continuous gap length: missing days only. Each group also holds the valid reading
+        # before the gap, so count the missing days, not the rows (until 2026-12-21 rows were counted,
+        # which made every limit one day shorter than stated).
         gap_id = (~is_missing).cumsum()
-        gap_sizes = df.groupby(gap_id)[col_name].transform('size')
+        gap_sizes = is_missing.groupby(gap_id).transform('sum')
 
         winter_missing = is_missing & is_winter & (gap_sizes <= winter_max_days)
         summer_missing = is_missing & is_summer & (gap_sizes <= summer_max_days)
