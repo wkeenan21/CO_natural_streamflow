@@ -1,4 +1,15 @@
-faicons
-shiny
-seaborn
-pandas
+# packages the app needs (pipeline/requirements.txt has the pipeline's); versions tested with Python 3.13
+shiny==1.8.0
+shinywidgets==0.8.1
+shinyswatch==0.13.1
+ipyleaflet==0.20.0
+ipywidgets==8.1.8
+anywidget==0.11.0
+plotly==6.8.0
+geopandas==1.1.3
+shapely==2.1.2
+pyproj==3.7.2
+pyogrio==0.12.1
+pandas==2.3.1
+numpy==2.3.1
+pyarrow==24.0.0

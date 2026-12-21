@@ -20,3 +20,7 @@ shiny-app/ucol_natural/pipeline/open_ET_key.txt
 shiny-app/ucol_natural/pipeline/cache/
 GpMessages/
 *.aux.xml
+
+# app upload package (shiny-app/build_deploy.py)
+shiny-app/deploy/
+rsconnect-python/

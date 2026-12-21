@@ -1,4 +1,5 @@
 import geopandas as gpd
+import html
 import ipyleaflet as L
 import os
 import pandas as pd
@@ -25,12 +26,29 @@ basins = gpd.read_parquet(SPATIAL_DIR / "all_UCOL_basins.parquet").to_crs(epsg=4
 dvrs = gpd.read_parquet(SPATIAL_DIR / "ucrb_diversion_master_table.parquet").to_crs(epsg=4326)
 # trigger reservoirs (storage record, > 1,000 af): the only reservoirs drawn
 _res = pd.read_csv(SPATIAL_DIR / "storage_reservoirs.csv")
-# storage record source, shown in the reservoir popup
-RES_SOURCES = {'usbr': 'USBR', 'cdss': 'Colorado DWR', 'utdwr': 'Utah Division of Water Rights',
-               'wyseo': 'Wyoming State Engineer'}
-_res['source'] = _res['source'].map(RES_SOURCES).fillna(_res['source'])
-_res['record_start'] = _res['record_start'].astype(str).str[:4]
-res_points = gpd.GeoDataFrame(_res[['name', 'source', 'capacity_af', 'record_start']],
+# record source, last line of the diversion and reservoir popups
+SOURCE_NAMES = {'USBR': 'USBR', 'CDSS': 'Colorado DWR', 'UTDWR': 'Utah Division of Water Rights',
+                'WYSEO': 'Wyoming State Engineer', 'NMOSE': 'New Mexico Office of the State Engineer',
+                'USGS': 'USGS'}
+
+# popup text: 'official ID: official name' (pipeline/site_names.py), our own name, record source;
+# no first line for the sites without an official ID
+_names = pd.read_csv(SPATIAL_DIR / "site_names.csv", dtype=str, keep_default_na=False)
+
+
+def popup_labels(kind, keys, own_names, sources):
+    s = _names[_names['kind'] == kind].set_index('key')
+    out = []
+    for key, own, source in zip(keys.astype(str), own_names, sources):
+        oid, name = s.loc[key, ['official_id', 'official_name']] if key in s.index else ('', '')
+        first = html.escape(': '.join(x for x in (oid, name) if x)) + '<br>' if oid else ''
+        out.append(first + html.escape(str(own)) + '<br>' + SOURCE_NAMES.get(str(source).upper(), str(source)))
+    return out
+
+
+dvrs['label'] = popup_labels('diversion', dvrs['shortID'], dvrs['siteName'], dvrs['dataSource'])
+_res['label'] = popup_labels('reservoir', _res['name'], _res['name'], _res['source'])
+res_points = gpd.GeoDataFrame(_res[['name', 'label']],
                               geometry=gpd.points_from_xy(_res.lon, _res.lat), crs=4326)
 
 # make gage column
@@ -227,7 +245,7 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
                     return
 
                 props = feature.get("properties", {})
-                point_name = props.get("siteName", "Unknown Location")
+                point_name = props.get("label", "Unknown Location")
                 coords = feature.get("geometry", {}).get("coordinates", [])
 
                 if len(coords) < 2:
@@ -256,11 +274,7 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
                     return
 
                 props = feature.get("properties", {})
-                cap = props.get("capacity_af")
-                point_name = props.get("name", "Unknown Location") + (
-                    f" ({cap:,.0f} af)" if isinstance(cap, (int, float)) else "")
-                if props.get("source"):
-                    point_name += f"<br>storage: {props['source']}, from {props.get('record_start', '')}"
+                point_name = props.get("label", "Unknown Location")
                 coords = feature.get("geometry", {}).get("coordinates", [])
 
                 if len(coords) < 2:

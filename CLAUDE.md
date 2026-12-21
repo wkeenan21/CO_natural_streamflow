@@ -30,7 +30,11 @@ deleted from the caches, outputs and `timeseries/` on 2026-12-21; the dataset co
     the stored Q_NAT2 to < 0.15 cfs with default values) on the full record. The plot shows the
     default estimate dotted; the download carries the recomputed columns plus
     `Q_NAT2_default_cfs`. Below-reservoir basins aren't adjustable yet. The map draws only the
-    trigger reservoirs (`storage_reservoirs.csv`) as yellow points. Runs in conda env `for_shiny`.
+    trigger reservoirs (`storage_reservoirs.csv`) as yellow points. Diversion and reservoir popups (2026-12-21) show
+    `official ID: official name` above our own name, from `spatial_data/site_names.csv` (`pipeline/site_names.py`, one-off;
+    rerun after adding sites). The ID is the one the record is downloaded with (CDSS: the WDID, not the telemetry
+    abbreviation). 79 Wyoming sites without an online record have no official ID and show our name only. The last line is
+    the source agency. Runs in conda env `for_shiny`.
     Paths are relative to `app.py` (`APP_DIR`). It reads `timeseries/<gage>.parquet`
     and falls back to the old `<gage>.csv` when no parquet exists.
   - `pipeline/`: data pipeline (see below).
@@ -614,8 +618,12 @@ validation, added the 5% share rule, validation CSVs and `plot_inflow_validation
    diversions at the end of the last water year, and natural flow equals observed flow there. With
    the annual update this affects the newest water year when it is pulled right on October 1; the
    next year's run replaces it (730-day window). The app should at least flag that year as provisional.
-3. Fix `shiny-app/ucol_natural/requirements.txt` (still the Shiny template; `shared.py` is
-   a template leftover too).
+3. (Done 2026-12-21) `shiny-app/ucol_natural/requirements.txt` lists the app's packages, pinned to the versions tested with
+   Python 3.13 (`shared.py`, `styles.css` are still template leftovers). `shiny-app/build_deploy.py` copies only the files
+   app.py reads (allowlist, 293 files, 200 MB) to `shiny-app/deploy/ucol_natural/` (gitignored) for upload with
+   `rsconnect deploy shiny shiny-app/deploy/ucol_natural --name cloud --override-python-version 3.13`. If app.py reads a
+   new file, add it to `FILES`. The rebuild keeps `rsconnect-python/`, the record of which app to update. Trial host:
+   Posit Connect Cloud free plan; not uploaded. **Don't make the app public yet, not even for testing (2026-12-21, Will).**
 4. Slim the timeseries data (drop columns the app never uses).
 5. Add a GitHub Action that runs once a year (October 1, or later in the fall so late records are in): keys in repo Secrets, outputs published to a Release asset or
    cloud storage, **not committed to git** (the repo history is already ~3 GB).
