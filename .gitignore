@@ -11,3 +11,12 @@ __pycache__/
 
 # static inputs over GitHub's 100 MB limit (keep a copy on the lab drive)
 shiny-app/ucol_natural/spatial_data/GMIA-NEXT_prob_NAM1_2024_v0.tif
+
+# secrets
+github-recovery-codes.txt
+shiny-app/ucol_natural/pipeline/open_ET_key.txt
+
+# caches and ArcGIS clutter
+shiny-app/ucol_natural/pipeline/cache/
+GpMessages/
+*.aux.xml

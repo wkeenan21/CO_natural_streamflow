@@ -1,23 +1,25 @@
 """
-Irrigation diversion (solid), consumptive use (shaded under the diversion) and lagged return flow
-(dotted) for two irrigation-dominated basins with different irrigated-land-to-stream distances
+Irrigation diversion (solid), consumptive use (shaded under the diversion) and return flow, split into
+surface return flow (dashed, SURFACE_RETURN_FRAC of it, same day) and subsurface return flow (dotted,
+the rest, Glover-lagged), for two irrigation-dominated basins with different irrigated-land-to-stream distances
 (fast and slow return-flow response), for one water year: one panel per basin (cfs), plus the
 Glover response of each basin.
 
-Return flow is rebuilt from the published timeseries with the same algebra as naturalize.py:
-    diversion   = -irrigation_cfs / efficiency          (efficiency = irr_cu_factor)
-    CU          = -irrigation_cfs
-    return flow = Glover-lagged (1 - efficiency) * diversion
-The Glover kernel (naturalize.glover_unit_response, T = 5000 ft2/d, S = 0.2, normalized, 3-year
-warm-up) is convolved over the full record, then the water year is cut out, so return flow from
-earlier years carries in. The response speed is set by the irrigated-land-to-stream distance a:
+Terms are the production ones (pipeline/data/naturalized_full/<gage>.parquet, naturalize.py):
+    diversion   = irrigation_diversion_cfs, CU = irrigation_cfs, return flow = irrigation_rf_cfs
+                  ((1 - efficiency) x diversion)
+    surface     = SURFACE_RETURN_FRAC x return flow, on the day of diversion
+    subsurface  = lagged_rf_cfs - surface: (1 - SURFACE_RETURN_FRAC) x return flow convolved with the
+                  Glover kernel (naturalize.glover_unit_response, normalized, 3-year warm-up) over the
+                  full record, so return flow from earlier years carries in
+(all plotted positive). The script checks that surface + subsurface equals production lagged_rf_cfs. The response speed is set by the irrigated-land-to-stream distance a:
 the kernel peaks near a^2 S / (6 T) days.
 
     python scripts/v3/plot_return_flow.py
     python scripts/v3/plot_return_flow.py --wy 2018 --gages 09237450 09301500
 
-Reads  shiny-app/ucol_natural/timeseries/<gage>.parquet and basin_info.csv
-Writes plots/return_flow_wy<year>.png
+Reads  shiny-app/ucol_natural/pipeline/data/naturalized_full/<gage>.parquet, timeseries/basin_info.csv
+Writes plots/return_flow_wy<year>.png and .pdf
 """
 import argparse
 import sys
@@ -34,10 +36,11 @@ import pandas as pd
 REPO = Path(__file__).resolve().parents[2]
 APP_DIR = REPO / "shiny-app" / "ucol_natural"
 TS_DIR = APP_DIR / "timeseries"
+FULL_DIR = APP_DIR / "pipeline" / "data" / "naturalized_full"
 OUT_DIR = REPO / "plots"
 sys.path.insert(0, str(APP_DIR / "pipeline"))
-from naturalize import (GLOVER_MAX_LAG_DAYS, GLOVER_S, GLOVER_T,  # noqa: E402
-                        apply_glover_warmup, glover_unit_response)
+from naturalize import (GLOVER_MAX_LAG_DAYS, GLOVER_S, GLOVER_T, SURFACE_RETURN_FRAC,  # noqa: E402
+                        glover_unit_response, lag_return_flow)
 
 FT_TO_M = 0.3048
 # Yampa above Stagecoach Reservoir (short distance, fast), Uinta at Randlett (long distance, slow)
@@ -54,15 +57,15 @@ def kernel(a_ft):
     return k / k.sum()
 
 
-def irrigation_terms(gage, eff, a_ft):
-    """Daily irrigation diversion, CU and lagged return flow (all positive, cfs), full record."""
-    df = pd.read_parquet(TS_DIR / f"{gage}.parquet", columns=["date", "irrigation_cfs"])
+def irrigation_terms(gage):
+    """Production daily irrigation diversion, CU, surface and subsurface return flow (positive, cfs)."""
+    cols = ["date", "irrigation_cfs", "irrigation_diversion_cfs", "irrigation_rf_cfs", "lagged_rf_cfs"]
+    df = pd.read_parquet(FULL_DIR / f"{gage}.parquet", columns=cols)
     df = df.set_index(pd.to_datetime(df["date"]))
-    cu = -df["irrigation_cfs"]
-    div = cu / eff
-    rf = (div * (1 - eff)).fillna(0).values
-    return pd.DataFrame({"div": div, "cu": cu, "rf": apply_glover_warmup(rf, kernel(a_ft))},
-                        index=df.index)
+    surface = SURFACE_RETURN_FRAC * df["irrigation_rf_cfs"].fillna(0).abs()
+    return pd.DataFrame({"div": df["irrigation_diversion_cfs"].abs(), "cu": df["irrigation_cfs"].abs(),
+                         "surf": surface, "sub": df["lagged_rf_cfs"].abs() - surface,
+                         "rf": df["lagged_rf_cfs"].abs()}, index=df.index)
 
 
 def main():
@@ -87,12 +90,18 @@ def main():
         axes.append(ax)
         r = info.loc[gage]
         eff, a_ft = r["irr_cu_factor"], r["glover_a_ft"]
-        d = irrigation_terms(gage, eff, a_ft).loc[start:end]
+        full = irrigation_terms(gage)
+        # check against production: surface + subsurface = naturalize.lag_return_flow of the return flow
+        chk = full["rf"] - lag_return_flow((full["surf"] / SURFACE_RETURN_FRAC).values, kernel(a_ft))
+        assert chk.abs().max() < 0.01, f"{gage}: return flow differs from production by {chk.abs().max():.3f} cfs"
+        d = full.loc[start:end]
         h_cu = ax.fill_between(d.index, 0, d["cu"], color=color, alpha=CU_ALPHA, lw=0)
         h_div, = ax.plot(d.index, d["div"], color=color, lw=LW)
-        h_rf, = ax.plot(d.index, d["rf"], color=color, lw=LW, ls=":")
-        ax.legend([h_div, h_cu, h_rf], ["irrigation diversion", "consumptive use", "return flow"],
-                  loc="upper left", fontsize=8)
+        h_sf, = ax.plot(d.index, d["surf"], color=color, lw=LW, ls="--")
+        h_sb, = ax.plot(d.index, d["sub"], color=color, lw=LW, ls=":")
+        ax.legend([h_div, h_cu, h_sf, h_sb],
+                  ["irrigation diversion", "consumptive use", "surface return flow",
+                   "subsurface return flow"], loc="upper left", fontsize=8)
         name = r["name"].split(",")[0]
         ax.set_title(f"({chr(97 + i)}) {name} (USGS-{gage}): {a_ft * FT_TO_M:,.0f} m "
                      f"({a_ft:,.0f} ft) irrigated land to stream", loc="left", fontsize=9.5)
@@ -110,7 +119,8 @@ def main():
         axk.annotate(f"peak {lag_days[k.argmax()]} d", (lag_days[k.argmax()], k.max() * 100),
                      xytext=(6, 2), textcoords="offset points", fontsize=8, color=color)
         print(f"{gage}  eff {eff:.3f}  a {a_ft:.0f} ft  WY{args.wy}: diversion {d['div'].mean():.1f}, "
-              f"CU {d['cu'].mean():.1f}, return flow {d['rf'].mean():.1f} cfs (mean); "
+              f"CU {d['cu'].mean():.1f}, return flow {d['rf'].mean():.1f} (surface {d['surf'].mean():.1f}, "
+              f"subsurface {d['sub'].mean():.1f}) cfs (mean); "
               f"kernel peak day {k.argmax()}")
 
     axes[-1].set_xlim(start, end)
@@ -130,7 +140,8 @@ def main():
     out = args.out or OUT_DIR / f"return_flow_wy{args.wy}.png"
     out.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out, dpi=200, bbox_inches="tight")
-    print(f"wrote {out}")
+    fig.savefig(out.with_suffix(".pdf"), bbox_inches="tight")
+    print(f"wrote {out} and .pdf")
 
 
 if __name__ == "__main__":

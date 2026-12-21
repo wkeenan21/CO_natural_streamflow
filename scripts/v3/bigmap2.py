@@ -21,6 +21,7 @@ matplotlib.use("Agg")
 import matplotlib.patches as mpatches
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 from matplotlib.lines import Line2D
 from pyproj import Transformer
 
@@ -38,9 +39,9 @@ NOT_CONUS = {'AK', 'HI', 'PR'}
 ucol = gpd.read_parquet(SPATIAL / "UCOL.parquet").to_crs(CRS)
 gages = gpd.read_parquet(SPATIAL / "all_UCOL_gages.parquet").to_crs(CRS)
 dvrs = gpd.read_parquet(SPATIAL / "ucrb_diversion_master_table.parquet").to_crs(CRS)
-res = gpd.read_parquet(SPATIAL / "all_UCOL_reservoirs.parquet").to_crs(CRS)
-res = res[res.areasqkm > 0.5].copy()
-res.geometry = res.geometry.make_valid()
+# reservoirs: the trigger reservoirs (storage record, > 1,000 af) as yellow points, as in the app
+_res = pd.read_csv(SPATIAL / "storage_reservoirs.csv")
+res = gpd.GeoDataFrame(_res[['name']], geometry=gpd.points_from_xy(_res.lon, _res.lat), crs=4326).to_crs(CRS)
 states = gpd.read_parquet(SPATIAL / "us_states_20m.parquet")
 states = states[~states['STUSPS'].isin(NOT_CONUS)]
 
@@ -57,7 +58,7 @@ for site_use, color in CU_COLORS.items():
                     label=f'{CU_LABELS[site_use].capitalize()} diversion')
 gages.plot(ax=ax, color='blue', marker='^', markersize=45, edgecolor='darkblue', linewidth=0.5,
            zorder=5, label='Stream Gages')
-res.plot(ax=ax, edgecolor='cyan', facecolor='lightblue', linewidth=0.5, alpha=0.5)
+res.plot(ax=ax, color='#ffd400', marker='o', markersize=40, linewidth=0, zorder=6, label='Reservoir')
 
 # state borders (unioned so shared borders are drawn once and dashes line up), without letting
 # them widen the map extent
@@ -106,18 +107,18 @@ ax.set_ylim(y_min, y_max)
 
 legend_handles = [
     mpatches.Patch(facecolor='none', edgecolor='black', linewidth=2, label='Upper Colorado Watershed'),
-    mpatches.Patch(facecolor='lightblue', edgecolor='cyan', label='Major Reservoir'),
     Line2D([], [], color='#4d4d4d', linewidth=1.0, linestyle='--', label='State border'),
 ]
 for h, l in zip(*ax.get_legend_handles_labels()):
     if l not in [p.get_label() for p in legend_handles]:
         legend_handles.append(h)
-ax.legend(handles=legend_handles, loc='lower right', frameon=True, facecolor='white', framealpha=0.9,
+ax.legend(handles=legend_handles, loc='upper right', frameon=True, facecolor='white', framealpha=0.9,
           fontsize=LFS)
 
-# inset locator map (conterminous US, Albers) in the northeast corner
-inset = ax.inset_axes([0.555, 0.69, 0.435, 0.30])  # equal aspect fits it to the width; anchored NE
-inset.set_anchor('NE')
+# inset locator map (conterminous US, Albers) in the southeast corner, small enough to clear Navajo
+# Reservoir (~107.6 W, 36.8 N)
+inset = ax.inset_axes([0.71, 0.01, 0.28, 0.20])  # equal aspect fits it to the width; anchored SE
+inset.set_anchor('SE')
 states_alb = states.to_crs(5070)
 states_alb.plot(ax=inset, facecolor='#f2f2f2', edgecolor='#808080', linewidth=0.4)
 ucol.to_crs(5070).plot(ax=inset, facecolor='#d62728', edgecolor='black', linewidth=0.6, alpha=0.85)
