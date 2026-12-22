@@ -205,6 +205,16 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
   are NaN before the records start where the lakes swing >= 5% of flow (New Fork nr Big Piney,
   Blacks Fork nr Little America). No other WY/NM source found: NRCS AWDB has High Savery (monthly)
   and Viva Naughton (daily 2013-17 only); NM reservoirs besides Navajo are off-channel or small BIA.
+- **Adams Tunnel gaps filled from its flow stations (2026-12-22, Will; `diversions.GAP_FILL_STATIONS`,
+  `fill_from_stations`):** days CDSS's diversion record (WDID 5104634) lacks are taken from CDSS surface-water stations
+  ADATUNCO (USBR), then ADANETCO (DWR); reported diversions are never replaced. r 0.995, median difference 0.2 cfs on
+  16,185 shared days; all 781 missing days filled (780 + 1), so the rule in the next bullet now blanks none.
+  Production rerun 2026-12-22 (with the no-fallback rule and the mean <= 0 fix below): 12,595 gage-days lost, 3,296 gained
+  (Windy Gap +751, Kremmling and Dotsero +711, Granby +543), means within 0.15%. Most lost: North Fork Gunnison below
+  Paonia 4,095, Lake Fork below Moon Lake 2,623, Dolores nr Slick Rock 1,474, Blacks Fork nr Millburne 1,453. Only the
+  Adams column was changed in the diversion tables: reprocessing every record from the cached downloads shifts many
+  others slightly (total <= ~0.1% in most years, 0.5% in 2026; cause not confirmed), so expect that at the next
+  annual update. Pre-change files in `pipeline/data/prod_before_nofallback/`.
 - **Unreported diversion days = unknown natural flow (2026-12-17, Will; `naturalize.GAP_MISSING_DIVERSIONS`,
   `load_diversion_gap_days`):** for the listed records, days with no value in the raw download (WY1980 to today)
   make Q_NAT / Q_NAT2 NaN in every basin holding the site (`diversion_gap_days` in nat_results.csv), instead of
@@ -326,13 +336,14 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
     `hybrid_local_filter`: sigma = robust SD of the leftover's day-to-day changes per calendar month;
     rises >= 3 sigma (`HYBRID_K`) above its 31-day running median (`HYBRID_WIN`) for >= 2 days are events,
     kept daily (extended to where they meet the median); everything else, dips included, is a 31-day
-    running mean (volume conserving). Water balance missing -> scaled value. Smallest basin first, so
+    running mean (volume conserving). **Water balance missing (no flow at the outlet gage, unreported
+    diversion) -> NaN (2026-12-22, Will; was the frac_in-scaled value, 17,393 days at 31 gages).** Smallest basin first, so
     routed inflows are themselves hybrid. frac_in still picks the routed years (> 0.75) and drives the
     inflow leave-one-out validation (which still tests the scaling). Extra columns in naturalized_full:
     `Q_NAT2_scaled_cfs` (old routing, also in timeseries/, not drawn in the app),
     `G_routed_inflow_cfs`, `local_inflow_raw_cfs`, `local_inflow_cfs`, `local_inflow_event`;
     nat_results: `routing_mode`, `hybrid_event_days`, `hybrid_neg_days`, `scaled_neg_days`,
-    `hybrid_fallback_days`; basin_info: `routing_mode` (app method label "Upstream natural flow, routed,
+    `routed_days_no_water_balance` (NaN days; replaced `hybrid_fallback_days` 2026-12-22); basin_info: `routing_mode` (app method label "Upstream natural flow, routed,
     plus local inflow"). Why: frac_in scaling gave the ungaged area the gaged headwaters' seasonal shape
     (Greendale: routing 650 cfs below USBR in Mar-Apr, water balance within 60) and missed storms and early
     melt below the inflow gages (Lees Ferry Oct 2010, Blacks Fork above Smiths Fork Apr 2019). Accepted cost:
@@ -351,7 +362,9 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
     `grand_dams_ucol.parquet` > 3 km from every trigger reservoir; Stagecoach, Narraguinnep, Elkhead Creek,
     Johnson, Kenney/Taylor Draw, Gould, Gurley, Pelican Lake, Long Park, Recapture Creek, Texasgulf Tailings,
     Williams Creek, Bottle Hollow), from the water year after GRanD's YEAR_DAM, at GRanD capacity;
-    `unmonitored_reservoirs`, `wy_nan_routed` in nat_results.csv. Replaced the swing rule (trigger reservoirs
+    `unmonitored_reservoirs`, `wy_nan_routed` in nat_results.csv. A basin whose mean natural flow is <= 0 fails with any
+    unmonitored capacity (2026-12-22; it used to skip the test, so McElmo Creek above Trail Canyon was estimated and
+    routed in the low-efficiency sensitivity run, blanking Bluff and Lees Ferry after WY1993). Replaced the swing rule (trigger reservoirs
     lacking storage in a non-routed year swinging >= 5% of flow). Chosen over "tracked capacity / total
     capacity > 0.9", which ignores flow and blanked whole records where the unmonitored reservoirs are small
     relative to the river (Whiterocks, Piedra, Yampa nr Maybell, San Miguel at Uravan; estimate 7,323 vs

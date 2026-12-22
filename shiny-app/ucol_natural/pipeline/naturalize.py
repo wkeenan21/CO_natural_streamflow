@@ -100,8 +100,9 @@ FRAC_IN_MIN = 0.75
 # for >= HYBRID_MIN_RUN days are events, kept daily (extended to where they meet the median again);
 # the rest, dips included, is a HYBRID_WIN-day running mean (volume conserving). sigma = robust SD
 # (1.4826 MAD / sqrt 2) of the leftover's day-to-day changes per calendar month, over the gage's routed
-# days. Where the water balance is missing the scaled value is kept. Basins are processed smallest
-# first, so routed inflows are themselves hybrid. The scaled series is kept as Q_NAT2_scaled_cfs.
+# days. Where the water balance is missing (no flow at the outlet gage, unreported diversion) natural flow is
+# NaN (2026-12-22, Will; was the scaled value). Basins are processed smallest first, so routed inflows are
+# themselves hybrid. The scaled series is kept for comparison only (Q_NAT2_scaled_cfs, same days).
 # Why: routing gave the ungaged area the gaged headwaters' seasonal shape (frac_in scaling) and missed
 # storms / early low-elevation melt below the inflow gages (Lees Ferry Oct 2010, Blacks Fork Apr 2019).
 # Known cost: where the leftover is negative for months (Uncompahgre at Delta dry years: import + lagged
@@ -224,7 +225,8 @@ NO_NATURAL_FLOW = {
 }
 # Diversion records whose unreported days (no value in the raw download, from WY1980 to today) make
 # natural flow unknown in every basin that holds them, instead of the gap fill's 0 (2026-12-17, Will).
-# Adams Tunnel: CDSS has no record 2002-11-01..2003-10-31, 1987-09-13..10-12, Mar-Apr 1990, Nov 2019
+# Adams Tunnel (gaps filled from its flow stations since 2026-12-22, diversions.GAP_FILL_STATIONS; this
+# still applies to any day they lack): CDSS has no diversion record 2002-11-01..2003-10-31, 1987-09-13..10-12, Mar-Apr 1990, Nov 2019
 # and after 2025-10-31; read as 0 export it gave Granby / Windy Gap Q_NAT2 down to -455 cfs for 135 days
 # (Nov 2002 - Mar 2003; Granby drew down ~90,000 af) and propagated to Kremmling and Dotsero.
 GAP_MISSING_DIVERSIONS = ['div_0078_interbasin']
@@ -1041,7 +1043,9 @@ def naturalize_gage(gage, inp, nat_store):
         miss = [n for n in res_names if not bool(has[n].get(y, False)) and n not in EVAP_CURVE_SKIP
                 and inp['dam_year'].get(n, 0) < y]
         cap_missing = capacity[miss].sum() + unmon.loc[unmon['year_dam'] < y, 'cap_af'].sum()
-        if flow_af > 0 and 100 * cap_missing / flow_af >= UNMONITORED_MAX_PCT:
+        # mean natural flow <= 0: any unmonitored capacity is too much (it used to skip the test, so
+        # McElmo Creek, negative at low irrigation efficiency, was estimated and routed downstream)
+        if cap_missing > 0 and (flow_af <= 0 or 100 * cap_missing / flow_af >= UNMONITORED_MAX_PCT):
             nan_years.append(y)
     rd['wy_nan_routed'] = len(set(nan_years) & routed)
     if nan_years:
@@ -1324,8 +1328,9 @@ def reservoir_naturalize(gage, df, rd, basin, area, inp, nat_store):
     # hybrid: routed inflows + filtered leftover water balance on the routed years (HYBRID_WIN)
     if routed:
         rt = df['nat_method'].eq('routing')
-        scaled = df['Q_NAT2_cfs'].where(rt)
-        leftover = (df['nat2_water_balance_unclipped_cfs'] - G).where(rt)
+        wb_out = df['nat2_water_balance_unclipped_cfs']
+        scaled = df['Q_NAT2_cfs'].where(rt & wb_out.notna())   # comparison only
+        leftover = (wb_out - G).where(rt)
         hp = hybrid_local_filter(leftover)
         hyb = (G + hp['out']).where(rt)
         df['Q_NAT2_scaled_cfs'] = scaled
@@ -1333,10 +1338,10 @@ def reservoir_naturalize(gage, df, rd, basin, area, inp, nat_store):
         df['local_inflow_raw_cfs'] = leftover
         df['local_inflow_cfs'] = hp['out']
         df['local_inflow_event'] = hp['event']
-        df.loc[rt, 'Q_NAT2_cfs'] = hyb[rt].fillna(scaled[rt])
+        df.loc[rt, 'Q_NAT2_cfs'] = hyb[rt]
         rd['routing_mode'] = 'hybrid'
         rd['hybrid_event_days'] = int(hp['event'].sum())
-        rd['hybrid_fallback_days'] = int((rt & hyb.isna() & scaled.notna()).sum())
+        rd['routed_days_no_water_balance'] = int((rt & G.notna() & wb_out.isna()).sum())   # NaN
         rd['hybrid_neg_days'] = int((df.loc[rt, 'Q_NAT2_cfs'] < 0).sum())
         rd['scaled_neg_days'] = int((scaled < 0).sum())
         print(f'  {gage}: hybrid on {int(rt.sum())} routed days, {rd["hybrid_event_days"]} event days, '

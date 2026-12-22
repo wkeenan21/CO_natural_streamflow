@@ -137,6 +137,40 @@ def fetch_cdss(row, start, end, api_key=None):
     return _as_daily(df, "dataMeasDate", "dataValue")
 
 
+# Days the diversion record lacks are filled from these state streamflow stations, in order (2026-12-22, Will).
+# Adams Tunnel: CDSS's diversion record has no values 2002-11..2003-10, 2019-11, after 2025-10-31 and a few
+# days in 1987-90; the tunnel's flow stations (ADATUNCO, USBR; ADANETCO, DWR) have them and otherwise agree
+# with it (r 0.995, median difference 0.2 cfs, 16,185 days). Reported diversions are never replaced.
+GAP_FILL_STATIONS = {"cms_co_cbt_alva_b_adams_tunnel": ["ADATUNCO", "ADANETCO"]}
+
+
+def fill_from_stations(site, rec, end, api_key=None):
+    """Fill the unreported days of a diversion record from its GAP_FILL_STATIONS (daily flow, cfs)."""
+    rec = rec.reindex(pd.date_range(C.START_DATE, end, name="date"))
+    for abbrev in GAP_FILL_STATIONS.get(site, []):
+        n = int(rec["discharge_cfs"].isna().sum())
+        if n == 0:
+            break
+        params = {"format": "json", "abbrev": abbrev, "pageSize": 50000,
+                  "min-measDate": C.START_DATE.strftime("%m/%d/%Y"),
+                  "max-measDate": end.strftime("%m/%d/%Y")}
+        if api_key:
+            params["apiKey"] = api_key
+        try:
+            rr = requests.get("https://dwr.state.co.us/Rest/GET/api/v2/surfacewater/surfacewatertsday/",
+                              params=params, timeout=TIMEOUT)
+            rr.raise_for_status()
+            d = pd.DataFrame(rr.json()["ResultList"])
+        except Exception as e:
+            print(f"  {site}: could not download {abbrev}; its gaps stay missing ({type(e).__name__})")
+            continue
+        flow = pd.Series(pd.to_numeric(d["value"], errors="coerce").values,
+                         index=pd.to_datetime(d["measDate"].str[:10])).groupby(level=0).first()
+        rec["discharge_cfs"] = rec["discharge_cfs"].fillna(flow.reindex(rec.index))
+        print(f"  {site}: {n - int(rec['discharge_cfs'].isna().sum())} of {n} unreported days filled from {abbrev}")
+    return rec
+
+
 def fetch_nmose(row, start, end, api_key=None):
     params = {"type": "S",
               "sDate": start.strftime("%m/%d/%Y"),
@@ -302,6 +336,8 @@ def download_source(source, sites, sp_df, end, lookback_days, api_key=None):
                     rec = C.merge_window(cached, new, start, end)
                 else:
                     rec = new.sort_index()
+                if r.siteName in GAP_FILL_STATIONS:
+                    rec = fill_from_stations(r.siteName, rec, end, api_key)
                 rec.to_csv(raw_path, index_label="date")
                 got_data = True
                 n_ok += 1
