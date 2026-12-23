@@ -45,7 +45,7 @@ STORAGE_DS_PATH = DATA_DIR / "reservoir_delta_storage_daily_af.parquet"  # USBR 
 NATURALIZED_FULL_DIR = DATA_DIR / "naturalized_full"     # every diversion column, for checking
 NAT_RESULTS_PATH = DATA_DIR / "nat_results.csv"
 NHD_DIR = DATA_DIR / "nhd"                                # download_nhd.py (NHD HR flowlines)
-INFLOW_VALIDATION_PATH = DATA_DIR / "inflow_validation.csv"            # see naturalize.py
+INFLOW_VALIDATION_PATH = DATA_DIR / "inflow_validation.csv"            # last written 2026-12-22 (test removed)
 INFLOW_VALIDATION_YEARLY_PATH = DATA_DIR / "inflow_validation_by_year.csv"
 FRAC_IN_PATH = DATA_DIR / "frac_in.csv"                                  # naturalize.py
 FIGURES_DIR = APP_DIR.parent.parent / "plots"     # paper figures (PDF), repo-level plots/
@@ -65,6 +65,7 @@ DIST_MATRIX_PATH = SPATIAL_DIR / "dist_matrix.csv"
 USBR_NAT_FLOWS_PATH = SPATIAL_DIR / "usbr_nat_flows.csv"
 # trigger reservoirs: storage record (USBR HydroData, CDSS, Utah DWRi) and > 1,000 af (storage.py)
 STORAGE_SITES_PATH = SPATIAL_DIR / "storage_reservoirs.csv"
+UNMONITORED_PATH = SPATIAL_DIR / "unmonitored_reservoirs.csv"   # GRanD reservoirs without a storage record, for the app (naturalize.py)
 GRAND_DAMS_PATH = SPATIAL_DIR / "grand_dams_ucol.parquet"   # GRanD / Global Dam Watch dam points (grand_storage.py)
 SITE_NAMES_PATH = SPATIAL_DIR / "site_names.csv"      # official site IDs and names for the app popups (site_names.py)
 RES_GAGE_DIST_PATH = SPATIAL_DIR / "reservoir_gage_dist.csv"   # km, trigger reservoir -> downstream gage (nhd_dist_matrix.py --reservoirs)
@@ -79,7 +80,7 @@ LOOKBACK_DAYS = 730
 PROJ_CRS = 5070                 # projected CRS for areas and spatial joins
 CMS_TO_CFS = 35.3147
 
-# Below-reservoir leave-one-out validation (naturalize.py, plot_inflow_validation.py): only
+# Leave-one-out validation (plot_inflow_validation.py; removed from naturalize.py 2026-12-22): only
 # score an inflow gage in water years when its share of the basin's estimated natural flow
 # is within these bounds. Above 50%, the other gages carry less than half the flow, so the
 # basin itself would fail the frac_in > 0.5 rule (0.75 since 2026-12-11; bounds not revisited).

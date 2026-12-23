@@ -12,11 +12,8 @@ import numpy as np
 import asyncio
 import shinyswatch
 from pathlib import Path
-import sys
 
 APP_DIR = Path(__file__).resolve().parent
-sys.path.insert(0, str(APP_DIR / "pipeline"))
-from naturalize import recompute_irrigation   # same formula the pipeline uses
 SPATIAL_DIR = APP_DIR / "spatial_data"
 
 # 1. Load data
@@ -24,8 +21,9 @@ ucol = gpd.read_parquet(SPATIAL_DIR / "UCOL.parquet").to_crs(epsg=4326)
 gages = gpd.read_parquet(SPATIAL_DIR / "all_UCOL_gages.parquet").to_crs(epsg=4326)
 basins = gpd.read_parquet(SPATIAL_DIR / "all_UCOL_basins.parquet").to_crs(epsg=4326)
 dvrs = gpd.read_parquet(SPATIAL_DIR / "ucrb_diversion_master_table.parquet").to_crs(epsg=4326)
-# trigger reservoirs (storage record, > 1,000 af): the only reservoirs drawn
+# reservoirs used by the pipeline: with a storage record (> 1,000 af) and GRanD reservoirs without one
 _res = pd.read_csv(SPATIAL_DIR / "storage_reservoirs.csv")
+_unmon = pd.read_csv(SPATIAL_DIR / "unmonitored_reservoirs.csv", keep_default_na=False)
 # record source, last line of the diversion and reservoir popups
 SOURCE_NAMES = {'USBR': 'USBR', 'CDSS': 'Colorado DWR', 'UTDWR': 'Utah Division of Water Rights',
                 'WYSEO': 'Wyoming State Engineer', 'NMOSE': 'New Mexico Office of the State Engineer',
@@ -48,6 +46,9 @@ def popup_labels(kind, keys, own_names, sources):
 
 dvrs['label'] = popup_labels('diversion', dvrs['shortID'], dvrs['siteName'], dvrs['dataSource'])
 _res['label'] = popup_labels('reservoir', _res['name'], _res['name'], _res['source'])
+_unmon['label'] = [f"{i}: {html.escape(d)}<br>{html.escape(n)}<br>GRanD (no storage data)"
+                   for i, d, n in zip(_unmon['grand_id'], _unmon['dam_name'], _unmon['name'])]
+_res = pd.concat([_res, _unmon], ignore_index=True)
 res_points = gpd.GeoDataFrame(_res[['name', 'label']],
                               geometry=gpd.points_from_xy(_res.lon, _res.lat), crs=4326)
 
@@ -88,18 +89,6 @@ bounds = [[miny, minx], [maxy, maxx]]
 # Track the selected gage reactively and search status
 selected_gage = reactive.Value(None)
 search_error_msg = reactive.Value("")
-# user-adjusted parameters: {"gage", "cu", "a_ft"} or None (pipeline defaults)
-adjust_open = reactive.Value(False)
-custom_params = reactive.Value(None)
-M_TO_FT = 3.28084
-
-
-@reactive.effect
-@reactive.event(selected_gage)
-def _reset_adjustments():
-    adjust_open.set(False)
-    custom_params.set(None)
-
 # 2. Setup Page Layout
 ui.page_opts(title=ui.div(
         ui.div(
@@ -223,7 +212,7 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
                             diversions_layer.on_click(div_click)
                             m.add_layer(diversions_layer)
 
-                    # trigger reservoirs in the basin (yellow points)
+                    # reservoirs in the basin (yellow points)
                     selected_ress_c = gpd.clip(res_points, selected_basin_df).copy()
                     if not selected_ress_c.empty:
                         res_c_layer = L.GeoData(
@@ -354,7 +343,7 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
 
                 <div style="display: flex; align-items: center; margin-top: 4px;">
                     <span style="display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1px solid {res_c_style['color']}; background-color: {res_c_style['fillColor']}; margin-right: 11px; margin-left: 3px;"></span>
-                    <span>Reservoir (storage data)</span>
+                    <span>Reservoir</span>
                 </div>
             </div>
             """
@@ -417,15 +406,6 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
                 return None
             df['date'] = pd.to_datetime(df['date'])
             df.index = df['date']
-
-            # user-adjusted parameters: recompute on the full record (the Glover warm-up uses the
-            # first year), keep the pipeline estimate alongside for comparison
-            params = custom_params.get()
-            if params is not None and params['gage'] == gage and gage in basin_info.index:
-                default_nat2 = df['Q_NAT2_cfs'].copy()
-                df = recompute_irrigation(df, basin_info.loc[gage, 'irr_cu_factor'],
-                                          params['cu'], params['a_ft'])
-                df['Q_NAT2_default_cfs'] = default_nat2
 
             Q_col = f'Q_{unit_choice}'
             first_valid = df[Q_col].first_valid_index()
@@ -540,17 +520,6 @@ with ui.layout_column_wrap(width=1/2, height="calc(100vh - 110px)", min_height="
                     notes.append('NOTE: Natural flow estimates may go below zero due to model uncertainty. '
                                  'This indicates very low or zero natural flow.')
                 subtitle = dict(text='<br>'.join(notes), font=dict(size=12)) if notes else dict()
-                if 'Q_NAT2_default_cfs' in df.columns:
-                    p = custom_params.get()
-                    fig.add_trace(go.Scatter(
-                        x=df['date'], y=df['Q_NAT2_default_cfs'], name='default natural flow estimate',
-                        mode='lines', line=dict(color='forestgreen', width=1.5, dash='dot'), opacity=0.6,
-                        hovertemplate='<b>default natural flow</b><br> %{y:.1f} ' + unit + '<extra></extra>'
-                    ))
-                    notes.insert(0, f"Natural flow recomputed with irrigation efficiency {p['cu']:.2f} and "
-                                    f"{p['a_ft'] / M_TO_FT:,.0f} m irrigated land to stream "
-                                    "(dotted: default estimate)")
-                    subtitle = dict(text='<br>'.join(notes), font=dict(size=12))
             else:
                 subtitle=dict()
 
@@ -647,53 +616,11 @@ with ui.card(fill=False):
             items += [info_item("Irrigation efficiency", f"{b['irr_cu_factor']:.2f}", cu_note),
                       info_item("Irrigated land to stream", dist, dist_note)]
         items.append(info_item("Diversion sites", f"{int(b['n_diversions'])}"))
-        if pd.notna(b['nse_usbr']) and np.isfinite(b['nse_usbr']):
-            items.append(info_item("Fit to USBR natural flow (monthly)",
-                                   f"NSE {b['nse_usbr']:.2f}, bias {b['pbias_usbr']:+.0f}%"))
 
         parts = [
             ui.div(ui.span("Method: ", class_="text-muted"), method_text(b), style="margin-bottom: 8px;"),
             ui.div(*items, style="display: flex; flex-wrap: wrap; gap: 12px 24px;"),
         ]
-        return ui.div(*parts)
-
-    @render.ui
-    def adjust_panel():
-        gage_info = selected_gage.get()
-        if gage_info is None or str(gage_info['gage']) not in basin_info.index:
-            return None
-        gage = str(gage_info['gage'])
-        b = basin_info.loc[gage]
-        if b['method'] != 'standard':
-            return ui.div("Adjusting parameters is available for basins above reservoirs only.",
-                          class_="text-muted", style="font-size: 0.8rem; margin-top: 10px;")
-        if not has_irrigation(gage):
-            return ui.div("No irrigation diversions in this basin, so these parameters do not "
-                          "change its natural flow.", class_="text-muted",
-                          style="font-size: 0.8rem; margin-top: 10px;")
-        parts = [ui.input_action_button("adjust_btn", "Adjust Parameters", class_="btn-sm",
-                                        style="margin-top: 10px;")]
-        if adjust_open.get():
-            p = custom_params.get()
-            cu = p['cu'] if p else b['irr_cu_factor']
-            dist_m = (p['a_ft'] if p else b['glover_a_ft']) / M_TO_FT
-            parts.append(ui.div(
-                ui.input_numeric("adj_cu", "Irrigation efficiency (0-1)",
-                                 value=round(float(cu), 2), min=0, max=1, step=0.01),
-                ui.input_numeric("adj_dist_m", "Irrigated land to stream distance (m)",
-                                 value=round(float(dist_m)), min=1, step=10),
-                ui.div(
-                    ui.input_action_button("recompute_btn", "Recompute Natural Flow",
-                                           class_="btn-sm btn-primary"),
-                    ui.input_action_button("reset_btn", "Reset to defaults", class_="btn-sm"),
-                    style="display: flex; gap: 8px; align-items: end; margin-bottom: 1rem;",
-                ),
-                ui.div(f"Defaults: irrigation efficiency {b['irr_cu_factor']:.2f}, "
-                       f"{b['glover_a_ft'] / M_TO_FT:,.0f} m. The recomputed series is plotted and "
-                       "included in the download.", class_="text-muted",
-                       style="font-size: 0.75rem; width: 100%;"),
-                style="display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: end; margin-top: 8px;",
-            ))
         return ui.div(*parts)
 
 
@@ -706,29 +633,3 @@ def has_irrigation(gage):
     except Exception:   # no irrigation column
         return False
     return bool(irr.abs().sum() > 0)
-
-
-@reactive.effect
-@reactive.event(input.adjust_btn)
-def _toggle_adjust():
-    adjust_open.set(not adjust_open.get())
-
-
-@reactive.effect
-@reactive.event(input.recompute_btn)
-def _recompute():
-    gage_info = selected_gage.get()
-    cu, dist_m = input.adj_cu(), input.adj_dist_m()
-    if gage_info is None:
-        return
-    if cu is None or not 0 <= cu <= 1 or dist_m is None or dist_m <= 0:
-        ui.notification_show("Enter an irrigation efficiency between 0 and 1 and a distance above 0 m.",
-                             type="warning")
-        return
-    custom_params.set({"gage": str(gage_info['gage']), "cu": float(cu), "a_ft": float(dist_m) * M_TO_FT})
-
-
-@reactive.effect
-@reactive.event(input.reset_btn)
-def _reset_params():
-    custom_params.set(None)

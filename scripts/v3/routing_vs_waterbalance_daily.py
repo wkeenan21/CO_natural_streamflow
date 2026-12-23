@@ -28,6 +28,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "shiny-app" / "ucol_natural" / "pipeline"))
 import common as C   # noqa: E402
 import storage as ST  # noqa: E402
+from usbr_flows import add_usbr   # noqa: E402
 
 START, END = "2015-01-01", "2018-12-31"
 PANELS = ["09380000", "09180500", "09315000", "09152500", "09379500", "09302000"]
@@ -48,7 +49,7 @@ def load():
         if str(prod["below_res"].get(g)) != "True":
             continue
         d = pd.read_parquet(C.NATURALIZED_FULL_DIR / f"{g}.parquet")
-        d = d.set_index(pd.to_datetime(d["date"]))
+        d = add_usbr(d.set_index(pd.to_datetime(d["date"])), g)
         if d["Q_NATUSBR_cfs"].notna().sum() < 365 * 10:
             continue
         if "irrigation_cfs" in d.columns:

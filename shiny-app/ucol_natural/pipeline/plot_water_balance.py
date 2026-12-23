@@ -86,7 +86,7 @@ def page(pdf, gage, res_row, dS_all, names, n_years, clim_start, png_dir=None):
     df = pd.read_parquet(C.NATURALIZED_FULL_DIR / f"{gage}.parquet")
     df['date'] = pd.to_datetime(df['date'])
     df = df.set_index('date')
-    res_names = [r for r in str(res_row.get('trigger_reservoirs', '') or '').split(';')
+    res_names = [r for r in str(res_row.get('reservoirs', '') or '').split(';')
                  if r and r != 'nan']
     smoothed = str(res_row.get('transfer_smoothing', False)) == 'True'
     t = terms_for(gage, df, dS_all, res_names, names, smoothed)

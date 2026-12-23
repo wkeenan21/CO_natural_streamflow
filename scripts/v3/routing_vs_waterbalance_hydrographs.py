@@ -30,6 +30,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hybrid_local_inflow as H  # noqa: E402
+from usbr_flows import add_usbr  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 FULL = REPO / "shiny-app" / "ucol_natural" / "pipeline" / "data" / "naturalized_full"
@@ -50,7 +51,7 @@ def kge(o, s):
 
 
 def load(g):
-    d = H.hybrid(g).loc["1980-10-01":]
+    d = add_usbr(H.hybrid(g).loc["1980-10-01":], g)
     d = d[~((d.index.month == 2) & (d.index.day == 29))]
     d["wy"] = d.index.year + (d.index.month >= 10)
     d["dowy"] = d.groupby("wy").cumcount() + 1

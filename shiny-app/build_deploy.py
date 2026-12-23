@@ -20,13 +20,12 @@ MAX_MB = 1024              # Connect Cloud free plan upload limit (1 GiB)
 FILES = [
     "app.py",
     "requirements.txt",
-    "pipeline/naturalize.py",      # recompute_irrigation (Adjust Parameters)
-    "pipeline/common.py",
     "spatial_data/UCOL.parquet",
     "spatial_data/all_UCOL_gages.parquet",
     "spatial_data/all_UCOL_basins.parquet",
     "spatial_data/ucrb_diversion_master_table.parquet",
     "spatial_data/storage_reservoirs.csv",
+    "spatial_data/unmonitored_reservoirs.csv",
     "spatial_data/site_names.csv",
     "timeseries/basin_info.csv",
 ]

@@ -31,6 +31,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from usbr_flows import add_usbr
+
 REPO = Path(__file__).resolve().parents[2]
 DATA = REPO / "shiny-app" / "ucol_natural" / "pipeline" / "data"
 OUT = REPO / "plots"
@@ -44,8 +46,8 @@ COLORS = {"current": "#555555", "water year": "#E69F00", 1: "#bbbbbb", 31: "#CC7
 
 def read_nat(gage):
     d = pd.read_parquet(DATA / "naturalized_full" / f"{gage}.parquet",
-                        columns=["date", "Q_NAT_cfs", "Q_NAT2_cfs", "Q_NATUSBR_cfs"])
-    return d.set_index(pd.to_datetime(d["date"])).drop(columns="date").asfreq("D")
+                        columns=["date", "Q_NAT_cfs", "Q_NAT2_cfs"])
+    return add_usbr(d.set_index(pd.to_datetime(d["date"])).drop(columns="date").asfreq("D"), gage)
 
 
 def storage(site):

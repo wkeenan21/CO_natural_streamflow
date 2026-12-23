@@ -26,6 +26,8 @@ import matplotlib.ticker as mticker
 import numpy as np
 import pandas as pd
 
+from usbr_flows import add_usbr, usbr_gages
+
 REPO = Path(__file__).resolve().parents[2]
 TS_DIR = REPO / "shiny-app" / "ucol_natural" / "timeseries"
 OUT_DIR = REPO / "plots"
@@ -42,8 +44,8 @@ MONTH_START = np.cumsum([0, 31, 30, 31, 31, 28, 31, 30, 31, 30, 31, 31])  # day-
 
 def load(gage):
     """Daily SERIES for complete water years where all exist, with wy and day-of-WY."""
-    df = pd.read_parquet(TS_DIR / f"{gage}.parquet", columns=["date"] + [s[0] for s in SERIES])
-    df = df.set_index(pd.to_datetime(df["date"])).drop(columns="date")
+    df = pd.read_parquet(TS_DIR / f"{gage}.parquet", columns=["date", "Q_unfilled_cfs", "Q_NAT2_cfs"])
+    df = add_usbr(df.set_index(pd.to_datetime(df["date"])).drop(columns="date"), gage)
     df = df[~((df.index.month == 2) & (df.index.day == 29))]
     df["wy"] = df.index.year + (df.index.month >= 10)
     ok = df.groupby("wy")[[s[0] for s in SERIES]].apply(lambda g: len(g) == 365 and g.notna().all().all())
@@ -62,7 +64,10 @@ def biggest_usbr_gages(n, names):
     each river, e.g. Lees Ferry for the Colorado)."""
     means = {}
     for path in TS_DIR.glob("*.parquet"):
-        q = pd.read_parquet(path, columns=["Q_NATUSBR_cfs"])["Q_NATUSBR_cfs"]
+        if path.stem not in usbr_gages():
+            continue
+        d = pd.read_parquet(path, columns=["date"])
+        q = add_usbr(d.set_index(pd.to_datetime(d["date"])), path.stem)["Q_NATUSBR_cfs"]
         if q.notna().any():
             means[path.stem] = q.mean()
     picked, rivers = [], set()

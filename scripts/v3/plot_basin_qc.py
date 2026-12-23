@@ -216,7 +216,7 @@ def page(gage, s):
     fig.text(0.545, 0.252, textwrap.fill(sub, 100), fontsize=8.5, color="#555555", va="top")
 
     both = nat.notna() & obs.notna()
-    res = n["trigger_reservoirs"] if isinstance(n["trigger_reservoirs"], str) else ""
+    res = n["reservoirs"] if isinstance(n["reservoirs"], str) else ""
     rows = [("Mean flow", f"observed {obs[both].mean():,.0f} cfs, natural {nat[both].mean():,.0f} cfs" if both.any() else "-"),
             ("Method", f"routed {int(n['wy_routing'])} water years, water balance {int(n['wy_water_balance'])}, "
                        f"missing storage {int(n['wy_nan_storage'])}"),

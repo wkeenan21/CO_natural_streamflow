@@ -44,6 +44,8 @@ import numpy as np
 import pandas as pd
 from scipy.stats import pearsonr
 
+from usbr_flows import add_usbr, usbr_gages
+
 REPO = Path(__file__).resolve().parents[2]
 TS_DIR = REPO / "shiny-app" / "ucol_natural" / "timeseries"
 BASINS_PATH = REPO / "shiny-app" / "ucol_natural" / "spatial_data" / "all_UCOL_basins.parquet"
@@ -90,10 +92,10 @@ def load_monthly():
     """Monthly Q_NAT2 and USBR for every gage with USBR data, stacked with a 'gage' column."""
     dfs = []
     for path in sorted(TS_DIR.glob("*.parquet")):
-        df = pd.read_parquet(path, columns=["date", "Q_NAT2_cfs", "Q_NATUSBR_cfs"])
-        if not df["Q_NATUSBR_cfs"].notna().any():
+        if path.stem not in usbr_gages():
             continue
-        df = df.set_index(pd.to_datetime(df["date"]))
+        df = pd.read_parquet(path, columns=["date", "Q_NAT2_cfs"])
+        df = add_usbr(df.set_index(pd.to_datetime(df["date"])), path.stem)
         mdf = df[["Q_NAT2_cfs", "Q_NATUSBR_cfs"]].dropna().resample("MS").mean()
         mdf["gage"] = path.stem
         dfs.append(mdf)
