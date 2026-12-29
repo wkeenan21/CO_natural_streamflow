@@ -5,7 +5,7 @@ Q_NAT2 (water balance) = Q_obs
                          + irrigation diversions added back (full diversion)
                          - Glover-lagged irrigation return flow
                          + storage change of each trigger reservoir (+ = filling)
-                         - reservoir evaporation (spread)
+                         (reservoir evaporation is included in storage change)
                          floored at 0 (routing years replace it; see nat_method)
 
 One page per gage, read from pipeline/data/naturalized_full/<gage>.parquet (no rerun needed):
@@ -202,7 +202,7 @@ def main():
 
     res = pd.read_csv(C.NAT_RESULTS_PATH, dtype={'gage': str}, low_memory=False).set_index('gage')
     info = pd.read_csv(C.BASIN_INFO_PATH, dtype={'gage': str}).set_index('gage')
-    _, dS_all, _ = N.load_storage()
+    _, dS_all, _, _ = N.load_storage()   # evaporation included
     names = site_names()
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)

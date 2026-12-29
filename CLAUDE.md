@@ -135,9 +135,12 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
   trigger reservoir's storage change is Muskingum-routed (hourly, x = 0.2) over its NHD flow path to the
   gage (`spatial_data/reservoir_gage_dist.csv`, `nhd_dist_matrix.py --reservoirs`; 12 reservoirs whose
   centerline piece drains nowhere, e.g. off-channel ones and Navajo/McPhee/Taylor Park, snap to the
-  nearest flowline that reaches their basin gage). Two K = L / v (v = 0.5 Q^0.4, cms): days whose 7-day
-  mean observed flow at the gage is >= its median use the mean flow of those days, the rest the mean of
-  the low-flow days; reach storage is kept when K switches (volume conserving). Reservoirs
+  nearest flowline that reaches their basin gage). **One travel time per reservoir-gage pair
+  (2026-12-29, Will; in production):** K = L / v, v = 0.5 Q^0.4 (cms), Q = the gage's median
+  observed flow. Before, high- and low-flow days had their own K and storage change spiked for a day at each switch.
+  Test, 110 gages: day-to-day jumps > 20% of natural flow 23,132 -> 16,441 (on switch days 3,520 -> 353); negative
+  water-balance days 9,836 -> 9,961 (Price at Woodside +141), negative volume 21,427 -> 19,352 af/yr; median K 1.5 d
+  (was 1.6 low / 1.0 high). Reservoirs
   < `DS_ROUTE_MIN_KM` (5 km) from the gage are not routed (Willow Creek below Willow Creek Reservoir).
   **Noise smoothing (`smooth_small_changes`, 2026-12-17, Will), mass-conserving:** a quiet day is one
   whose storage change is within 5% of the reservoir's 0.95 quantile of |dS| of its own 7-day centered
@@ -156,8 +159,8 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
   reservoir's resolution q = 5th percentile of its non-zero |daily change| (af, since 2010; Powell 804 cfs, Granby 36,
   Shadow Mountain 6.7, Stateline 1.5). Deviations of dS from its 15-day running median beyond 3q (rises and drops) for
   >= 2 days are kept daily (extended while the deviation keeps its sign); the rest is a 15-day running mean (volume
-  conserving; edge drift only, Powell 1,640 af over the record). Runs after qc_storage and interpolation, before
-  evaporation and routing. Prototype at 4 gages (`scripts/v3/ds_resolution_filter.py`, `plots/QC/ds_resolution_filter*`):
+  conserving; edge drift only, Powell 1,640 af over the record). Runs after qc_storage, interpolation and
+  (since 2026-12-29) adding evaporation, before routing. Prototype at 4 gages (`scripts/v3/ds_resolution_filter.py`, `plots/QC/ds_resolution_filter*`):
   winter day-to-day change of water-balance Q_NAT2 Granby 40 -> 28 cfs, Lees Ferry 1,787 -> 1,058, Price at Woodside
   12.9 -> 8.5, East Fork Smiths Fork 1.2 -> 0.7 (Stateline's real swings kept). Tested and not adopted: the filter on
   raw storage instead of qc_storage (level shifts and dropouts are hundreds of q, so it keeps them: Lees Ferry negative
@@ -203,6 +206,40 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
   are NaN before the records start where the lakes swing >= 5% of flow (New Fork nr Big Piney,
   Blacks Fork nr Little America). No other WY/NM source found: NRCS AWDB has High Savery (monthly)
   and Viva Naughton (daily 2013-17 only); NM reservoirs besides Navajo are off-channel or small BIA.
+- **Storage timing (2026-12-29, Will; `naturalize.center_storage_change`, `DAILY_MEAN_SOURCES`):** USBR's daily storage is
+  the reading at ~midnight at the end of the day (18 of 22 dams checked against CDSS sub-daily telemetry; Rifle Gap looks
+  like a daily mean, Dillon ~7:00 the next day; not changed). CDSS and Utah publish daily means, so their storage change
+  ran ~12 h behind the gages (USGS daily flow is midnight to midnight standard time, checked at 09041400). For CDSS, Utah
+  and WY SEO each day's storage change is now the average of today's and tomorrow's, over the whole record, after QC
+  (averaging storage before QC mixed -9999 codes and dropouts into good days) and before evaporation. WY SEO is assumed
+  to be a daily mean, over a UTC day (so ~7 h of lag may remain; not confirmed, server unreachable). Midnight readings
+  were tested and not adopted: too little of the record has them. Wolford (Apr-Nov 2019-26), day-to-day change of
+  natural flow on release-change days: 36.7 cfs before, 25.1 averaged, ~28 with midnight readings
+  (`plots/QC/storage_timing_wolford.pdf`). In production.
+- **Excursion jumps last at most 3 days (2026-12-29, Will; `storage.EXC_MAX_STEP`):** a sensor error jumps to a wrong level
+  within 3 days, stays there, then jumps back. Before, several days of fast snowmelt filling counted as one jump and real
+  filling was blanked (Wolford 2020-05-10..25). Days blanked 23,140 -> 15,565 (Apr-Jun 14,946 -> 8,284). 4 days blanks
+  Wolford 2020 again; 2 days lets more errors through; a size cutoff (4% of capacity) worked better but was dropped for
+  simplicity. Added to `BAD_PERIODS`: Vega 2004-04-18 and 2004-05-05..06, Wolford 2003-06-22..26. Then, in
+  the second rerun below: Homestake 2008-03-27..04-19 and
+  2012-03-03..29 (Eagle below Gypsum -3,336 cfs, Dotsero -1,583), Groundhog 2012-11-26..12-25, Yamcolo 2012-07-24..09-03,
+  Upper Blue 1994-09-14..30. Jump thresholds come from the whole record, so these also change a few other days at the same
+  reservoirs. `storage.REAL_STEPS` keeps Upper Blue's real drop of 1997-06-13/14, which the level-shift test then half removed. Known errors still missed: some small Oaks Park and Currant Creek days.
+  **Production rerun 2026-12-29** (evaporation order, storage timing, 3-day limit): negative days 29,992 -> 29,832, means
+  within -0.05..+0.38% on shared days, 686 days gained (WY1981 below Moon Lake), Lees Ferry NSE 0.9785 -> 0.9788.
+  Figure of the steps:
+  `scripts/v3/plot_storage_cleaning.py` -> `plots/storage_cleaning_steps.pdf` (Groundhog -> Dolores at Dolores, WY2026).
+  **Second production rerun 2026-12-29** (five more bad periods, one routing travel time, `REAL_STEPS`): negative days
+  29,832 -> 29,507, negative volume 47,755 -> 42,314 af/yr, means within -0.63..+0.15%, methods and coverage unchanged,
+  USBR fit unchanged (Lees Ferry NSE 0.9788). Eagle below Gypsum minimum -3,336 -> -76 cfs, Dotsero -1,583 -> -124.
+  Worse: Price at Woodside +144 negative days, Oaks Park 2023-09-09 -319 -> -423 cfs.
+  **Third rerun 2026-12-29:**
+  Homestake 2008-07-23..08-25 added to `BAD_PERIODS`. It read 0.05 af (not exactly 0, so `drop_zero_dropouts` skipped it);
+  the drop was removed as a level shift, but the return came after an out-of-range day (109,389 af), and that test only sees
+  consecutive days, so +42,659 af was kept: a false flood of up to ~10,000 cfs on 2008-08-25..28 from Homestake Creek to Lees
+  Ferry in every earlier version (14 gages; Homestake Creek WY2008 mean 143 -> 84 cfs). Nothing else changed.
+  Outputs from before these reruns are only in git (`eede9e1`, timeseries/). Not done: count readings < 1 af as zero in `drop_zero_dropouts`
+  (would also affect M&S Reservoir 2025-02). Also doubtful: Vega 2008-05-23 +8,656 af.
 - **Adams Tunnel gaps filled from its flow stations (2026-12-22, Will; `diversions.GAP_FILL_STATIONS`,
   `fill_from_stations`):** days CDSS's diversion record (WDID 5104634) lacks are taken from CDSS surface-water stations
   ADATUNCO (USBR), then ADANETCO (DWR); reported diversions are never replaced. r 0.995, median difference 0.2 cfs on
@@ -304,7 +341,9 @@ python shiny-app/ucol_natural/pipeline/naturalize.py      # build timeseries/<ga
     `storage_reservoirs.csv` points inside the basin. **DRI evaporation is part of storage change since 2026-12-17
     (Will, `load_storage_evap`)**: each DRI reservoir's daily evaporation (cfs) is added to its nearest monitored
     reservoir's storage change (all 38
-    match by name) after the noise smoothing and before routing, so a drawdown that is only evaporation
+    match by name) before the resolution filter and routing (order swapped 2026-12-29, Will: it was added after the
+    filter, which put unsmoothed daily evaporation back in; May-Oct day-to-day change of storage change -2.7% over 71
+    reservoirs, volume unchanged), so a drawdown that is only evaporation
     nets to ~0 and evaporation is routed with the reservoir. `storage_change_cfs` includes it; same-day
     sum in `evap_in_storage_cfs`, reservoirs in `evap_reservoirs` (nat_results.csv); app timeseries `evap_cfs` =
     -evap_in_storage_cfs, display only (yellow consumptive-use band since 2026-12-17; not in Q_CU_cfs, not subtracted

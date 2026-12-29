@@ -85,6 +85,10 @@ EXC_MAX_DAYS = 15
 EXC_RETURN_RATIO = (1 / 3, 3.0)
 EXC_PLATEAU = (0.33, 2.0, 0.7)              # lo, hi (x jump size), fraction of readings
 EXC_LOCAL_WINDOW = 31
+# Longest jump of an excursion (consecutive same-sign jumps, readings), 2026-12-29 (Will): a sensor error jumps to a
+# wrong level within 3 days, stays there, then jumps back. Without a limit, days of fast snowmelt filling counted as
+# one jump and real filling was blanked (Wolford 2020-05-10..25). 4 blanks those days again.
+EXC_MAX_STEP = 3
 LEVEL_SHIFT_QUANTILE = 0.975
 LEVEL_RETURN_READINGS = 5       # a step returning within this many readings (across a gap) is a dropout
 # USBR delta storage values beyond this fraction of capacity in one day are errors (Crawford 2009-01:
@@ -111,6 +115,21 @@ BAD_PERIODS = {
     # 2021-05-22/23 (consecutive days, removed as a level shift, so only the drop was kept). Elk River nr
     # Milner stayed 76-84 cfs (a release would add ~220 cfs); usual fall drawdown 200-1,200 af.
     'Steamboat Lake': [('2020-10-07', '2021-05-22')],
+    # Errors the 3-day excursion limit misses (2026-12-29, Will). Vega: +12,500 af for one day, then -17,300 af for two
+    # days (Plateau Creek near Cameo natural flow -4,060 cfs). Wolford: -5,900 af over four days, back by 06-27, with
+    # nothing at the upstream gage (Muddy Creek below Wolford natural flow -1,028 cfs).
+    'Vega Reservoir': [('2004-04-18', '2004-04-18'), ('2004-05-05', '2004-05-06')],
+    'Wolford Mtn Reservoir': [('2003-06-22', '2003-06-26')],
+    # Erratic readings, too many jumps in a row for the excursion test. Homestake 2008: 45,700 -> 0-15,800 af, back at
+    # 30,530. Homestake 2008-07-23..08-25: 0.05 af (not exactly 0, so not a zero dropout) and two readings of 109,000 af;
+    # the drop was removed as a level shift, the return (after an out-of-range day) was not. Homestake 2012: 12,000-42,800 af in March after a steady drawdown to 9,538 af on 01-28 (Eagle below Gypsum
+    # natural flow -3,336 cfs). Groundhog: 3,400-6,800 af around a flat ~3,400-3,600. Yamcolo: 3,000-7,632 af around a
+    # flat ~3,000. Upper Blue: 1,944 -> 455-2,524 af, back at 1,551.
+    'Homestake Reservoir': [('2008-03-27', '2008-04-19'), ('2008-07-23', '2008-08-25'),
+                            ('2012-03-03', '2012-03-29')],
+    'Groundhog Reservoir': [('2012-11-26', '2012-12-25')],
+    'Yamcolo Reservoir': [('2012-07-24', '2012-09-03')],
+    'Upper Blue Reservoir': [('1994-09-14', '1994-09-30')],
 }
 # Hand-made list of known level shifts (2026-12-17, Will): {site: [first reading on the new datum]}.
 # The step from the last reading before that day (less the local rate, KNOWN_SHIFT_RATE_READINGS
@@ -124,6 +143,11 @@ KNOWN_LEVEL_SHIFTS = {
     'New Fork Lake': ['2013-11-19'],
 }
 KNOWN_SHIFT_RATE_READINGS = 15
+# Real one-day steps the level-shift test must not remove (2026-12-29, Will): {site: [day]}. Upper Blue 1997-06-13/14:
+# 2,052 -> 1,367 -> 494 af, then ~500-1,000 af through August; only the second day passed the test, so half was lost.
+REAL_STEPS = {
+    'Upper Blue Reservoir': ['1997-06-14'],
+}
 FILL_WINTER_DAYS = 200
 FILL_SUMMER_DAYS = 30
 TIMEOUT = 300
@@ -353,6 +377,7 @@ def _excursions(t, q=EXC_QUANTILE, max_days=EXC_MAX_DAYS, thr=None):
         prev = day
     if start is not None:
         jumps[start] = (total, prev)
+    jumps = {k: v for k, v in jumps.items() if pos[v[1]] - pos[k] < EXC_MAX_STEP}
     days = list(jumps)
     used = set()
     for i, day in enumerate(days):
@@ -399,18 +424,19 @@ def drop_zero_dropouts(t, cap, frac=ZERO_DROP_FRAC):
     return t.where(~bad)
 
 
-def remove_level_shifts(t, cap, thr=None):
+def remove_level_shifts(t, cap, thr=None, real=()):
     """Storage after a one-day step that does not come back within EXC_MAX_DAYS (a record join or datum change, e.g.
     Strawberry 1985-05-17 +318,926 af) shifted so the step's day changes at the local rate. A step is
     a change between readings on consecutive days whose departure from the local rate is
     > LEVEL_SHIFT_MULT x the LEVEL_SHIFT_QUANTILE jump threshold and > LEVEL_SHIFT_CAP_FRAC x capacity.
-    Returns (storage, list of (day, step af))."""
+    Days in real are never shifted (REAL_STEPS). Returns (storage, list of (day, step af))."""
     v = t.dropna()
     d = v.diff()
     gap = v.index.to_series().diff().dt.days
     e = d - d.rolling(EXC_LOCAL_WINDOW, center=True, min_periods=5).median()
     thr = e.abs().quantile(LEVEL_SHIFT_QUANTILE) if thr is None else thr
     steps = e[(gap == 1) & (e.abs() > LEVEL_SHIFT_MULT * thr) & (e.abs() > LEVEL_SHIFT_CAP_FRAC * cap)]
+    steps = steps[~steps.index.isin(pd.to_datetime(list(real)))]
     # a step that comes back by at least half within EXC_MAX_DAYS is an excursion, left to
     # drop_excursions (2026-12-17: shifting one side of a spike left a permanent offset, Yamcolo 2020-03),
     # and so is a step that undoes one within EXC_MAX_DAYS before it (the return side of such a spike).
@@ -477,7 +503,7 @@ def qc_storage(s, cap=None, ds=None):
     # level shifts before excursions (2026-12-17): blanking excursion days changed which steps were
     # found (and could leave one side of a paired step), so the net storage change moved; now the
     # excursion test only blanks days, which storage_change_cfs interpolates: volume unchanged
-    t = remove_level_shifts(t, cap)[0]
+    t = remove_level_shifts(t, cap, real=REAL_STEPS.get(s.name, ()))[0]
     if DROP_EXCURSIONS:
         t = drop_excursions(t)
     return t

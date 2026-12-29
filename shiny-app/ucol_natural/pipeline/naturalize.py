@@ -139,7 +139,7 @@ FLOW_WINTER_FILL = 'ffill'
 NO_FILL_GAGES = {'09367680'}  # Chaco Wash at Chaco Canyon National Monument
 # Reservoir evaporation is part of storage change (2026-12-17, Will; load_storage_evap): each DRI reservoir's
 # daily evaporation is added to that reservoir's storage change, so it is routed with it and offsets
-# drawdowns that are only evaporation.
+# drawdowns that are only evaporation. Added before the resolution filter since 2026-12-29 (Will; was after).
 # Reservoirs without DRI evaporation (2026-12-17, Will; elev_curve_evap.py, C.ELEV_CURVE_EVAP_PATH): a
 # day-of-water-year curve of DRI gross depth whose harmonic coefficients are linear in elevation + the nearest
 # DRI reservoir's daily anomaly, x the NHD polygon area; added to storage change like DRI. Leave-one-out over the
@@ -149,12 +149,17 @@ EVAP_CURVE = True
 EVAP_CURVE_SKIP = {'Fremont Lake', 'Willow Lake', 'Boulder Lake', 'New Fork Lake'}
 # Storage change routing (2026-12-17, Will): each reservoir's daily storage change is
 # Muskingum-routed to the gage over its NHD flow path (spatial_data/reservoir_gage_dist.csv,
-# nhd_dist_matrix.py --reservoirs; straight line if missing), hourly steps, x = DS_MUSK_X, with two
-# K = L / v, v = 0.5 * Q^0.4 (m/s, Q in cms, as route_streamflow_muskingum_cfs): high-flow days
-# (DS_FLOW_SMOOTH_DAYS-day mean observed flow at the gage >= its record median) use the mean flow of
-# those days, low-flow days the mean of the rest, so travel is slower in winter and late summer.
+# nhd_dist_matrix.py --reservoirs; straight line if missing), hourly steps, x = DS_MUSK_X, with one
+# travel time K = L / v, v = 0.5 * Q^0.4 (m/s, Q in cms, as route_streamflow_muskingum_cfs), Q = median
+# observed flow at the gage (2026-12-29, Will; was one K for high and one for low flow, which made a one-day
+# spike each time K switched). The median is below the mean, so travel is slower than the mean flow gives.
 ROUTE_STORAGE = True
 DS_ROUTE_MIN_KM = 5.0        # reservoirs closer than this to the gage are not routed (Willow Creek, 0.3 km)
+# Storage timing (2026-12-29, Will; center_storage_change): USBR's daily storage is the reading at about midnight at the
+# end of the day, but CDSS and Utah publish the mean of the day (WY SEO: assumed), so their daily difference runs
+# ~12 h behind the gages' daily flow. For these sources each day's storage change is the average of today's and
+# tomorrow's, after QC and before evaporation. Midnight readings exist for too little of the record to use.
+DAILY_MEAN_SOURCES = {'cdss', 'utdwr', 'wyseo'}
 # Resolution filter (2026-12-18, Will; ds_resolution_filter; replaced the 2026-12-17 small-change
 # block smoothing):
 # storage records move in fixed level steps (Granby ~70 af = 36 cfs, Stateline ~3 af = 1.5 cfs), so
@@ -162,14 +167,13 @@ DS_ROUTE_MIN_KM = 5.0        # reservoirs closer than this to the gage are not r
 # reservoir's non-zero |daily storage change| (af, since 2010 when > 365 such days). Deviations of dS from
 # its DS_RES_WIN-day running median beyond DS_RES_K x q (rises and drops) lasting >= DS_RES_MIN_RUN days
 # are kept daily (extended while the deviation keeps its sign); the rest is a DS_RES_WIN-day running
-# mean (volume conserving). Runs after qc_storage (gross errors) and interpolation, before evaporation
-# and routing. Prototype: scripts/v3/ds_resolution_filter.py.
+# mean (volume conserving). Runs after qc_storage (gross errors), interpolation and adding evaporation,
+# before routing. Prototype: scripts/v3/ds_resolution_filter.py.
 DS_RES_QUANTILE = 0.05
 DS_RES_WIN = 15
 DS_RES_K = 3.0
 DS_RES_MIN_RUN = 2
 DS_MUSK_X = 0.2
-DS_FLOW_SMOOTH_DAYS = 7
 DS_MIN_Q_CMS = 0.01          # velocity floor for nearly dry gages (v = 0.08 m/s)
 # Manual change 9 (2026-12-15, CLAUDE.md): transfers taken out of reservoirs. Day-to-day swings in a
 # tunnel record don't cancel the storage change of the reservoir feeding it (Adams Tunnel at Windy Gap,
@@ -373,12 +377,14 @@ def load_glover_distance(basin_ids):
 def load_storage():
     """Monitored reservoirs and their storage change.
 
-    Returns (sites, dS, has): sites = storage_reservoirs.csv as points (EPSG:5070) with swing_af
+    Returns (sites, dS, has, evap): sites = storage_reservoirs.csv as points (EPSG:5070) with swing_af
     (storage.median_annual_swing); dS = daily storage change (cfs, + = filling) per site name
     (storage.storage_change_cfs: QC, USBR delta storage, every gap interpolated, daily difference;
-    NaN outside the record); has = water year x site, True when the site has storage on
+    centered for DAILY_MEAN_SOURCES) plus evaporation, then ds_resolution_filter (evaporation alone outside the storage record);
+    has = water year x site, True when the site has storage on
     >= STORAGE_YEAR_MIN_FRAC of the days (storage.storage_present: gaps count only up to the old
-    200 / 30-day fill limits), or the year is before a FIRST_FILL reservoir's record."""
+    200 / 30-day fill limits), or the year is before a FIRST_FILL reservoir's record;
+    evap = the daily evaporation added (load_storage_evap, unfiltered)."""
     import geopandas as gpd
     import storage as ST
     sites = pd.read_csv(C.STORAGE_SITES_PATH)
@@ -394,6 +400,7 @@ def load_storage():
     dsr = pd.read_parquet(C.STORAGE_DS_PATH) if C.STORAGE_DS_PATH.exists() else pd.DataFrame()
     dsr.index = pd.to_datetime(dsr.index)
     days = pd.date_range(C.START_DATE, C.end_date())
+    evap = load_storage_evap(sites, days)
     dS, present, swing = {}, {}, {}
     for _, r in sites.iterrows():
         n = r['name']
@@ -401,7 +408,12 @@ def load_storage():
             dS[n], present[n], swing[n] = pd.Series(dtype=float), pd.Series(dtype=bool), np.nan
             continue
         t = ST.qc_storage(raw[n], r['capacity_af'], dsr[n] if n in dsr.columns else None)
-        dS[n] = ds_resolution_filter(ST.storage_change_cfs(None, t=t), storage_resolution_cfs(raw[n]))
+        ds = ST.storage_change_cfs(None, t=t)
+        if r['source'] in DAILY_MEAN_SOURCES:
+            ds = center_storage_change(ds)
+        if n in evap.columns:   # before the filter: a storage drop that is only evaporation nets to ~0
+            ds = ds + evap[n].reindex(ds.index).fillna(0)
+        dS[n] = ds_resolution_filter(ds, storage_resolution_cfs(raw[n]))
         present[n] = ST.storage_present(None, t=t)
         swing[n] = ST.median_annual_swing(None, min_frac=STORAGE_YEAR_MIN_FRAC, t=t)
     dS = pd.DataFrame(dS).reindex(days)
@@ -413,7 +425,7 @@ def load_storage():
         first = dS[n].first_valid_index() if n in dS.columns else None
         if first is not None:
             has.loc[has.index < first.year + (first.month >= 10), n] = True
-    return sites, dS, has
+    return sites, dS.combine_first(evap), has, evap   # outside the storage record: evaporation alone
 
 
 def load_unmonitored_reservoirs(sites):
@@ -443,6 +455,11 @@ def reservoir_dam_years(sites):
     j = gpd.sjoin_nearest(sites[['name', 'geometry']], g[['YEAR_DAM', 'geometry']], distance_col='m')
     j = j[j['m'] <= PAIR_DIST_M].sort_values('m').drop_duplicates('name')
     return {**dict(zip(j['name'], j['YEAR_DAM'].astype(int))), **DAM_YEAR_MANUAL}
+
+
+def center_storage_change(ds):
+    """Average of today's and tomorrow's storage change (see DAILY_MEAN_SOURCES); the record's last day keeps its own."""
+    return ((ds + ds.shift(-1)) / 2).fillna(ds)
 
 
 def storage_resolution_cfs(s):
@@ -496,34 +513,16 @@ def ds_muskingum_coefs(K_s, dt=3600.0, x=DS_MUSK_X):
 def route_storage_change(ds_cfs, dist_km, q_cfs, a=0.5, b=0.4):
     """Route one reservoir's daily storage change (cfs, no NaN) dist_km to a gage (see ROUTE_STORAGE).
 
-    Hourly linear Muskingum; K switches between the low-flow and high-flow value at day boundaries,
-    carrying the routing state across. Returns (routed daily series, K_low days, K_high days)."""
+    Hourly linear Muskingum with one travel time K. Returns (routed daily series, K days)."""
     from scipy.signal import lfilter
-    qs = q_cfs.rolling(DS_FLOW_SMOOTH_DAYS, center=True, min_periods=1).mean().ffill().bfill()
-    high = (qs >= qs.median()).values
-    K = {}
-    for k, sel in (('low', ~high), ('high', high)):
-        q = max((qs[sel].mean() if sel.any() else qs.mean()) / C.CMS_TO_CFS, DS_MIN_Q_CMS)
-        K[k] = dist_km * 1000.0 / (a * q ** b)          # seconds
     if dist_km <= 0:
-        return ds_cfs.copy(), 0.0, 0.0
+        return ds_cfs.copy(), 0.0
+    q = max(q_cfs.median() / C.CMS_TO_CFS, DS_MIN_Q_CMS)
+    K = dist_km * 1000.0 / (a * q ** b)                 # seconds
+    c0, c1, c2 = ds_muskingum_coefs(K)
     h = np.repeat(ds_cfs.values.astype(float), 24)
-    hh = np.repeat(high, 24)
-    out = np.empty_like(h)
-    edges = np.r_[0, np.flatnonzero(np.diff(hh.astype(int))) + 1, len(h)]
-    x = DS_MUSK_X
-    xprev = yprev = h[0]                                # steady start
-    kprev = None
-    for i0, i1 in zip(edges[:-1], edges[1:]):
-        k = K['high' if hh[i0] else 'low']
-        if kprev is not None:
-            # keep reach storage S = K (x I + (1 - x) O) unchanged when K switches (volume conserving)
-            yprev = (kprev / k * (x * xprev + (1 - x) * yprev) - x * xprev) / (1 - x)
-        c0, c1, c2 = ds_muskingum_coefs(k)
-        out[i0:i1], _ = lfilter([c0, c1], [1.0, -c2], h[i0:i1], zi=[c1 * xprev + c2 * yprev])
-        xprev, yprev, kprev = h[i1 - 1], out[i1 - 1], k
-    return (pd.Series(out.reshape(-1, 24).mean(axis=1), index=ds_cfs.index),
-            K['low'] / 86400, K['high'] / 86400)
+    out, _ = lfilter([c0, c1], [1.0, -c2], h, zi=[(c1 + c2) * h[0]])       # steady start
+    return pd.Series(out.reshape(-1, 24).mean(axis=1), index=ds_cfs.index), K / 86400
 
 
 def basin_storage_change(res_names, gage, df, inp):
@@ -542,9 +541,9 @@ def basin_storage_change(res_names, gage, df, inp):
             total = total + same[r]
             info.append(f'{r}:{L:.1f}km:not routed')
             continue
-        routed, klo, khi = route_storage_change(same[r], L, df['Q_cfs'])
+        routed, k = route_storage_change(same[r], L, df['Q_cfs'])
         total = total + routed
-        info.append(f'{r}:{L:.1f}km{"(line)" if how == "line" else ""}:K{klo:.2f}/{khi:.2f}d')
+        info.append(f'{r}:{L:.1f}km{"(line)" if how == "line" else ""}:K{k:.2f}d')
     return total, same.sum(axis=1), ';'.join(info)
 
 
@@ -684,14 +683,10 @@ def load_inputs():
     inp['dvrsFlow'] = pd.concat([dvrsFlow, pd.DataFrame(trans)], axis=1)
 
     inp['div_gap_days'] = load_diversion_gap_days(GAP_MISSING_DIVERSIONS)
-    inp['storage_sites'], inp['storage_dS'], inp['storage_has'] = load_storage()
+    inp['storage_sites'], inp['storage_dS'], inp['storage_has'], inp['storage_evap'] = load_storage()
     inp['unmonitored'] = load_unmonitored_reservoirs(inp['storage_sites'])
     inp['dam_year'] = reservoir_dam_years(inp['storage_sites'])
     print(f"unmonitored GRanD reservoirs: {len(inp['unmonitored'])} ({', '.join(inp['unmonitored']['name'])})")
-    # reservoir evaporation joins its reservoir's storage change (after the noise filter, before routing):
-    # a storage drop that is only evaporation then nets to ~0 in natural flow
-    inp['storage_evap'] = load_storage_evap(inp['storage_sites'], inp['storage_dS'].index)
-    inp['storage_dS'] = inp['storage_dS'].add(inp['storage_evap'], fill_value=0)
 
     inp['basins'] = basins[~basins.index.isin(EXCLUDED_BASINS)]
     inp['storage_dS_raw'] = inp['storage_dS'].copy()
