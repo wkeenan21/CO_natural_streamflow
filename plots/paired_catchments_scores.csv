@@ -1,0 +1,4 @@
+series,mean_mm_yr,half_day,median_peak_mm_d,pct_Oct-Mar,pct_Apr-Jul,pct_Aug-Sep,median_nse_mm,median_nse_mm_p05,median_nse_mm_p95,median_nse_shape,median_nse_shape_p05,median_nse_shape_p95,yearly_nse_shape,years_nat_better,influenced,reference,n_years,first_wy,last_wy
+influenced_obs,457.789,256.0,9.306,10.221,70.813,19.089,0.81,0.7,0.843,0.825,0.742,0.857,0.737,,09126000,09146020,25,2002,2026
+influenced_nat,464.015,245.0,9.477,13.327,78.811,8.478,0.963,0.902,0.966,0.952,0.923,0.96,0.881,24.0,09126000,09146020,25,2002,2026
+reference_obs,533.002,246.0,9.607,14.02,72.948,10.829,,,,,,,,,09126000,09146020,25,2002,2026

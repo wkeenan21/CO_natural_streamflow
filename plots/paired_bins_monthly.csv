@@ -1,0 +1,145 @@
+by,bin,series,month,deviation_pct,p25,p75
+area,< 316 km²,influenced_obs,Oct,12.1,-23.0,51.7
+area,< 316 km²,influenced_obs,Nov,-9.4,-45.3,32.9
+area,< 316 km²,influenced_obs,Dec,3.7,-39.2,16.0
+area,< 316 km²,influenced_obs,Jan,6.0,-32.8,32.4
+area,< 316 km²,influenced_obs,Feb,-0.6,-42.8,17.9
+area,< 316 km²,influenced_obs,Mar,-7.6,-46.3,15.4
+area,< 316 km²,influenced_obs,Apr,10.6,-23.1,19.8
+area,< 316 km²,influenced_obs,May,-21.4,-34.3,-7.6
+area,< 316 km²,influenced_obs,Jun,-3.2,-17.8,9.9
+area,< 316 km²,influenced_obs,Jul,6.2,-4.5,39.7
+area,< 316 km²,influenced_obs,Aug,29.3,8.8,49.7
+area,< 316 km²,influenced_obs,Sep,23.0,11.7,54.8
+area,< 316 km²,influenced_nat,Oct,-26.6,-38.0,10.7
+area,< 316 km²,influenced_nat,Nov,-19.1,-37.7,-6.8
+area,< 316 km²,influenced_nat,Dec,-25.8,-37.8,-4.0
+area,< 316 km²,influenced_nat,Jan,-29.5,-39.8,0.7
+area,< 316 km²,influenced_nat,Feb,-34.8,-45.8,-3.5
+area,< 316 km²,influenced_nat,Mar,-38.9,-42.8,-5.7
+area,< 316 km²,influenced_nat,Apr,-11.0,-33.3,3.6
+area,< 316 km²,influenced_nat,May,5.3,-12.2,26.8
+area,< 316 km²,influenced_nat,Jun,10.2,-5.5,37.6
+area,< 316 km²,influenced_nat,Jul,11.9,-12.9,17.2
+area,< 316 km²,influenced_nat,Aug,-20.4,-27.0,13.7
+area,< 316 km²,influenced_nat,Sep,-17.5,-38.0,22.0
+area,"316-1,000 km²",influenced_obs,Oct,94.6,17.4,159.0
+area,"316-1,000 km²",influenced_obs,Nov,91.5,37.5,180.7
+area,"316-1,000 km²",influenced_obs,Dec,121.6,66.7,159.5
+area,"316-1,000 km²",influenced_obs,Jan,115.2,72.3,197.8
+area,"316-1,000 km²",influenced_obs,Feb,111.0,74.7,222.2
+area,"316-1,000 km²",influenced_obs,Mar,93.4,54.5,161.2
+area,"316-1,000 km²",influenced_obs,Apr,-16.8,-35.3,35.2
+area,"316-1,000 km²",influenced_obs,May,-57.5,-67.3,-43.0
+area,"316-1,000 km²",influenced_obs,Jun,-27.8,-47.8,-17.1
+area,"316-1,000 km²",influenced_obs,Jul,12.4,-13.4,108.4
+area,"316-1,000 km²",influenced_obs,Aug,91.6,15.9,286.7
+area,"316-1,000 km²",influenced_obs,Sep,98.1,11.4,309.8
+area,"316-1,000 km²",influenced_nat,Oct,23.5,-12.4,71.6
+area,"316-1,000 km²",influenced_nat,Nov,17.9,-21.2,72.7
+area,"316-1,000 km²",influenced_nat,Dec,14.0,-19.1,79.7
+area,"316-1,000 km²",influenced_nat,Jan,13.6,-15.1,100.2
+area,"316-1,000 km²",influenced_nat,Feb,20.7,-16.4,90.4
+area,"316-1,000 km²",influenced_nat,Mar,26.5,-9.8,51.2
+area,"316-1,000 km²",influenced_nat,Apr,-11.2,-25.3,8.3
+area,"316-1,000 km²",influenced_nat,May,-8.6,-29.4,-1.1
+area,"316-1,000 km²",influenced_nat,Jun,12.6,-10.4,26.9
+area,"316-1,000 km²",influenced_nat,Jul,21.1,-13.0,76.0
+area,"316-1,000 km²",influenced_nat,Aug,9.6,0.7,88.5
+area,"316-1,000 km²",influenced_nat,Sep,15.1,-26.0,69.7
+area,"> 1,000 km²",influenced_obs,Oct,59.2,42.4,61.0
+area,"> 1,000 km²",influenced_obs,Nov,63.4,53.5,70.8
+area,"> 1,000 km²",influenced_obs,Dec,72.6,65.8,84.2
+area,"> 1,000 km²",influenced_obs,Jan,57.4,55.6,84.1
+area,"> 1,000 km²",influenced_obs,Feb,87.4,65.9,95.1
+area,"> 1,000 km²",influenced_obs,Mar,15.6,9.6,33.0
+area,"> 1,000 km²",influenced_obs,Apr,-39.4,-46.3,13.0
+area,"> 1,000 km²",influenced_obs,May,-49.5,-56.1,-25.2
+area,"> 1,000 km²",influenced_obs,Jun,-19.4,-23.1,-10.6
+area,"> 1,000 km²",influenced_obs,Jul,87.4,37.9,112.0
+area,"> 1,000 km²",influenced_obs,Aug,141.0,79.1,141.9
+area,"> 1,000 km²",influenced_obs,Sep,51.7,35.3,92.9
+area,"> 1,000 km²",influenced_nat,Oct,10.7,6.6,42.9
+area,"> 1,000 km²",influenced_nat,Nov,-12.2,-14.6,29.0
+area,"> 1,000 km²",influenced_nat,Dec,-9.2,-11.4,34.6
+area,"> 1,000 km²",influenced_nat,Jan,-11.4,-13.0,39.2
+area,"> 1,000 km²",influenced_nat,Feb,-1.4,-7.7,37.0
+area,"> 1,000 km²",influenced_nat,Mar,-12.3,-22.2,-4.9
+area,"> 1,000 km²",influenced_nat,Apr,-45.4,-50.4,-3.3
+area,"> 1,000 km²",influenced_nat,May,-2.6,-25.4,5.5
+area,"> 1,000 km²",influenced_nat,Jun,31.9,13.0,32.7
+area,"> 1,000 km²",influenced_nat,Jul,72.7,41.7,109.7
+area,"> 1,000 km²",influenced_nat,Aug,56.5,29.4,62.8
+area,"> 1,000 km²",influenced_nat,Sep,41.9,19.0,42.3
+regulation,Mostly irrigation,influenced_obs,Oct,62.7,13.8,187.7
+regulation,Mostly irrigation,influenced_obs,Nov,74.9,34.8,203.2
+regulation,Mostly irrigation,influenced_obs,Dec,87.7,59.0,162.4
+regulation,Mostly irrigation,influenced_obs,Jan,84.1,62.2,164.2
+regulation,Mostly irrigation,influenced_obs,Feb,88.7,63.8,157.4
+regulation,Mostly irrigation,influenced_obs,Mar,129.0,72.9,198.3
+regulation,Mostly irrigation,influenced_obs,Apr,73.2,43.9,92.5
+regulation,Mostly irrigation,influenced_obs,May,-28.6,-45.7,-14.9
+regulation,Mostly irrigation,influenced_obs,Jun,-30.6,-40.0,-25.4
+regulation,Mostly irrigation,influenced_obs,Jul,-0.9,-19.7,119.3
+regulation,Mostly irrigation,influenced_obs,Aug,29.9,21.2,197.1
+regulation,Mostly irrigation,influenced_obs,Sep,49.5,16.2,193.1
+regulation,Mostly irrigation,influenced_nat,Oct,21.3,-14.6,120.6
+regulation,Mostly irrigation,influenced_nat,Nov,-11.3,-38.4,84.9
+regulation,Mostly irrigation,influenced_nat,Dec,-7.5,-27.1,45.1
+regulation,Mostly irrigation,influenced_nat,Jan,-9.3,-27.7,52.1
+regulation,Mostly irrigation,influenced_nat,Feb,-5.6,-27.6,55.7
+regulation,Mostly irrigation,influenced_nat,Mar,20.2,-18.4,85.3
+regulation,Mostly irrigation,influenced_nat,Apr,26.6,0.5,39.6
+regulation,Mostly irrigation,influenced_nat,May,-9.3,-30.5,3.1
+regulation,Mostly irrigation,influenced_nat,Jun,-1.4,-10.1,11.3
+regulation,Mostly irrigation,influenced_nat,Jul,47.5,15.7,194.2
+regulation,Mostly irrigation,influenced_nat,Aug,21.1,1.8,159.7
+regulation,Mostly irrigation,influenced_nat,Sep,13.9,-16.5,135.7
+regulation,Mostly transbasin diversions,influenced_obs,Oct,34.2,-7.5,57.5
+regulation,Mostly transbasin diversions,influenced_obs,Nov,19.4,-13.7,81.2
+regulation,Mostly transbasin diversions,influenced_obs,Dec,12.7,-1.8,118.6
+regulation,Mostly transbasin diversions,influenced_obs,Jan,12.1,5.8,114.5
+regulation,Mostly transbasin diversions,influenced_obs,Feb,13.1,-2.2,107.2
+regulation,Mostly transbasin diversions,influenced_obs,Mar,6.2,-10.4,33.1
+regulation,Mostly transbasin diversions,influenced_obs,Apr,14.2,-23.8,20.9
+regulation,Mostly transbasin diversions,influenced_obs,May,-25.7,-40.5,-9.6
+regulation,Mostly transbasin diversions,influenced_obs,Jun,-9.3,-16.9,-0.1
+regulation,Mostly transbasin diversions,influenced_obs,Jul,2.9,-31.0,10.9
+regulation,Mostly transbasin diversions,influenced_obs,Aug,19.2,-5.2,52.7
+regulation,Mostly transbasin diversions,influenced_obs,Sep,30.9,10.7,62.5
+regulation,Mostly transbasin diversions,influenced_nat,Oct,17.9,-24.7,31.1
+regulation,Mostly transbasin diversions,influenced_nat,Nov,-8.6,-24.2,34.9
+regulation,Mostly transbasin diversions,influenced_nat,Dec,-22.0,-31.3,23.5
+regulation,Mostly transbasin diversions,influenced_nat,Jan,-29.0,-37.5,27.4
+regulation,Mostly transbasin diversions,influenced_nat,Feb,-33.9,-44.3,24.2
+regulation,Mostly transbasin diversions,influenced_nat,Mar,-36.8,-42.3,10.5
+regulation,Mostly transbasin diversions,influenced_nat,Apr,-26.7,-42.0,0.3
+regulation,Mostly transbasin diversions,influenced_nat,May,-8.4,-27.0,0.5
+regulation,Mostly transbasin diversions,influenced_nat,Jun,8.8,-12.1,24.4
+regulation,Mostly transbasin diversions,influenced_nat,Jul,17.1,11.4,38.0
+regulation,Mostly transbasin diversions,influenced_nat,Aug,11.1,-17.7,31.9
+regulation,Mostly transbasin diversions,influenced_nat,Sep,10.1,-15.5,47.6
+regulation,Mostly reservoirs,influenced_obs,Oct,60.0,6.7,117.0
+regulation,Mostly reservoirs,influenced_obs,Nov,70.8,32.6,92.1
+regulation,Mostly reservoirs,influenced_obs,Dec,93.0,46.6,120.6
+regulation,Mostly reservoirs,influenced_obs,Jan,102.4,48.6,142.4
+regulation,Mostly reservoirs,influenced_obs,Feb,90.4,58.6,160.2
+regulation,Mostly reservoirs,influenced_obs,Mar,56.1,-1.9,108.6
+regulation,Mostly reservoirs,influenced_obs,Apr,-19.8,-42.1,0.3
+regulation,Mostly reservoirs,influenced_obs,May,-55.9,-59.7,-40.3
+regulation,Mostly reservoirs,influenced_obs,Jun,-19.3,-45.8,-3.1
+regulation,Mostly reservoirs,influenced_obs,Jul,40.0,7.7,124.3
+regulation,Mostly reservoirs,influenced_obs,Aug,101.2,20.2,164.2
+regulation,Mostly reservoirs,influenced_obs,Sep,60.9,14.4,215.4
+regulation,Mostly reservoirs,influenced_nat,Oct,5.5,-33.7,56.8
+regulation,Mostly reservoirs,influenced_nat,Nov,-3.3,-27.4,49.0
+regulation,Mostly reservoirs,influenced_nat,Dec,3.7,-27.7,54.6
+regulation,Mostly reservoirs,influenced_nat,Jan,-4.3,-25.8,82.1
+regulation,Mostly reservoirs,influenced_nat,Feb,2.5,-27.9,65.4
+regulation,Mostly reservoirs,influenced_nat,Mar,-2.9,-31.0,24.2
+regulation,Mostly reservoirs,influenced_nat,Apr,-13.0,-25.3,3.7
+regulation,Mostly reservoirs,influenced_nat,May,-2.8,-18.4,31.6
+regulation,Mostly reservoirs,influenced_nat,Jun,23.3,6.1,31.4
+regulation,Mostly reservoirs,influenced_nat,Jul,-7.3,-15.1,72.3
+regulation,Mostly reservoirs,influenced_nat,Aug,2.7,-35.7,52.0
+regulation,Mostly reservoirs,influenced_nat,Sep,-3.8,-38.6,50.3

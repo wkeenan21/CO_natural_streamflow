@@ -1,0 +1,282 @@
+gage,name,area_km2,irrigated_km2,ele_mt_sav,lon,lat,log_area,n_years,influence,irrigated_pct,group
+09010500,"Colorado River Below Baker Gulch Nr Grand Lake, CO",164.8,,3173.1084,-105.8692,40.3946,2.217,45.0,0.2692,0.0,between
+09015000,"Colorado River Bl Shadow Mountain Reservoir, CO",482.5,0.005,3147.5763,-105.8138,40.3127,2.6835,,,0.001,too few years
+09019500,"Colorado River Near Granby, CO",834.8,0.005,3062.9791,-105.8031,40.2421,2.9216,,,0.0006,too few years
+09021000,"Willow Creek Below Willow Creek Reservoir, CO",346.2,,2897.8341,-106.0371,40.2556,2.5393,,,0.0,too few years
+09022000,"Fraser River At Upper Sta, Near Winter Park, CO",27.07,,3211.7692,-105.765,39.8215,1.4325,42.0,0.0659,0.0,between
+09024000,"Fraser River At Winter Park, CO",71.35,,3208.2442,-105.7492,39.8497,1.8534,44.0,0.7566,0.0,influenced
+09025000,"Vasquez Creek At Winter Park, CO",71.75,,3212.6776,-105.8259,39.84,1.8558,44.0,0.3444,0.0,influenced
+09025300,"Elk Creek At Upper Station, Near Fraser, CO",4.369,,3209.4291,-105.8475,39.8702,0.6404,12.0,0.0,0.0,reference
+09026500,"St. Louis Creek Near Fraser, CO",84.79,,3194.1001,-105.9098,39.8557,1.9283,44.0,0.0,0.0,reference dropped
+09027100,"Fraser River At Tabernash, CO",297.1,,3190.5141,-105.8312,39.8652,2.4729,11.0,0.5086,0.0,influenced
+09032000,"Ranch Creek Near Fraser, CO",51.71,,3043.6616,-105.7214,39.93,1.7136,45.0,0.0,0.0,reference dropped
+09032050,"Little Cabin Creek Near Tabernash, CO",1.89,,3039.0,-105.7285,39.9732,0.2765,,,0.0,too few years
+09032100,"Cabin Creek Near Fraser, CO",15.25,,3038.7602,-105.7106,39.9893,1.1833,41.0,0.0,0.0,reference
+09032200,"Hamilton Creek Near Tabernash, CO",6.33,,3039.0,-105.725,40.0103,0.8014,,,0.0,too few years
+09032300,"Hurd Creek Near Tabernash, CO",5.172,,3039.0,-105.7482,40.0207,0.7137,,,0.0,too few years
+09032400,"Trail Creek Near Tabernash, CO",2.818,,3039.0,-105.7671,40.0305,0.4499,,,0.0,too few years
+09032990,"Meadow Creek Blw Meadow Creek Res Nr Tabernash, CO",18.69,,3033.5825,-105.7249,40.0385,1.2716,,,0.0,too few years
+09033100,"Ranch Creek Blw Meadow Cr Nr Tabernash, CO",170.5,,3035.8267,-105.748,39.9847,2.2317,,,0.0,too few years
+09033300,"Fraser River Blw Crooked Cr At Tabernash, CO",580.5,,3060.0813,-105.8198,39.9193,2.7638,,,0.0,too few years
+09034250,"Colorado River At Windy Gap, Near Granby, CO",2042.0,0.032,2983.9958,-105.8639,40.1287,3.3101,45.0,0.769,0.0016,influenced
+09034900,"Bobtail Creek Near Jones Pass, CO",14.72,,3370.041,-105.9088,39.7384,1.1679,44.0,0.0,0.0,reference
+09035500,"Williams Fork Below Steelman Creek, CO",42.43,,3369.3712,-105.9169,39.7555,1.6277,45.0,0.237,0.0,between
+09035700,"Williams Fork Above Darling Creek, Near Leal, CO",91.14,,3369.532,-105.9501,39.7636,1.9597,44.0,0.1284,0.0,between
+09035900,"South Fork Of Williams Fork Near Leal, CO",70.56,,3362.4389,-106.0084,39.729,1.8486,43.0,0.0,0.0,reference
+09036000,"Williams Fork Near Leal, CO",232.5,,3304.3969,-105.9867,39.7727,2.3664,44.0,0.0554,0.0,between
+09037500,"Williams Fork Near Parshall, CO",476.9,0.377,3084.1262,-106.0378,39.8372,2.6784,45.0,0.2373,0.0791,between
+09038500,"Williams Fork Below Williams Fork Reservoir, CO",595.9,0.536,2990.528,-106.0741,39.8619,2.7752,18.0,0.4535,0.0899,influenced
+09040500,"Troublesome Creek Near Troublesome, CO",434.1,0.444,2777.1805,-106.2603,40.2333,2.6376,,,0.1023,too few years
+09041090,"Muddy Creek Above Antelope Creek Nr. Kremmling, CO",374.1,0.055,2655.696,-106.5255,40.3033,2.573,21.0,0.032,0.0147,reference
+09041400,"Muddy Crk Blw Wolford Mtn Reser. Nr Kremmling, CO",699.0,0.594,2629.0621,-106.4995,40.2451,2.8445,24.0,0.4567,0.085,influenced
+09046490,"Blue River At Blue River, CO",110.3,,3453.4815,-106.049,39.4102,2.0426,43.0,0.3597,0.0,influenced
+09046600,"Blue River Near Dillon, CO",312.2,,3356.8303,-106.0148,39.4671,2.4944,45.0,0.151,0.0,between
+09047500,"Snake River Near Montezuma, CO",149.1,,3345.9117,-105.8718,39.6024,2.1735,24.0,0.0121,0.0,reference
+09047700,"Keystone Gulch Near Dillon, CO",23.67,,3337.7748,-105.9432,39.5626,1.3742,43.0,0.0,0.0,reference
+09050100,"Tenmile Creek Bl North Tenmile C, At Frisco, CO",240.7,,3393.3952,-106.1746,39.4857,2.3815,44.0,0.0,0.0,reference
+09050700,"Blue River Below Dillon, CO",865.8,,3353.0254,-106.0367,39.5177,2.9374,42.0,0.5449,0.0,influenced
+09051050,"Straight Cr Blw Laskey Gulch Nr Dillon, CO",47.51,,3205.8021,-105.9863,39.6661,1.6768,39.0,0.0,0.0,reference
+09053500,"Blue River Above Green Mountain Reservoir, CO",1306.0,,3260.8054,-106.07,39.5894,3.1159,,,0.0,too few years
+09057500,"Blue River Below Green Mountain Reservoir, CO",1494.0,,3218.1581,-106.0979,39.6192,3.1744,42.0,0.5364,0.0,influenced
+09058000,"Colorado River Near Kremmling, CO",6148.0,2.933,2933.9631,-106.097,39.9851,3.7887,34.0,0.6001,0.0477,influenced
+09058500,"Piney River Below Piney Lake, Near Minturn, CO",33.53,,3086.9947,-106.357,39.7266,1.5254,22.0,0.0,0.0,reference
+09059500,"Piney River Near State Bridge, CO",222.7,,2993.8259,-106.4609,39.7516,2.3477,45.0,0.0,0.0,reference
+09060770,"Rock Creek At Mccoy, CO",516.7,1.062,2736.0268,-106.7638,40.0437,2.7132,15.0,0.0655,0.2055,between
+09061600,"East Fork Eagle River Near Climax, CO",35.79,,3331.0033,-106.2138,39.3874,1.5538,24.0,0.261,0.0,between
+09063000,"Eagle River At Red Cliff, CO",197.5,,3309.8126,-106.2921,39.4187,2.2956,45.0,0.1491,0.0,between
+09063900,"Missouri Creek Near Gold Park, CO",16.65,,3307.4666,-106.4984,39.3809,1.2214,44.0,0.0,0.0,reference
+09064000,"Homestake Creek At Gold Park, CO",94.06,,3308.4856,-106.47,39.3727,1.9734,16.0,0.7637,0.0,influenced
+09064600,"Eagle River Near Minturn, CO",497.9,,3277.7177,-106.3584,39.44,2.6971,17.0,0.4319,0.0,influenced
+09065100,"Cross Creek Near Minturn, CO",88.75,,3201.9141,-106.4956,39.4788,1.9482,42.0,0.0,0.0,reference
+09065500,"Gore Creek At Upper Station, Near Minturn, CO",37.54,,3276.3137,-106.2208,39.6321,1.5745,45.0,0.0,0.0,reference
+09066000,"Black Gore Creek Near Minturn, CO",32.28,,3279.6032,-106.2322,39.5786,1.5089,45.0,0.0,0.0,reference
+09066200,"Booth Creek Near Minturn, CO",15.71,,3274.0963,-106.3124,39.68,1.1962,45.0,0.0,0.0,reference
+09066300,"Middle Creek Near Minturn, CO",15.47,,2986.3956,-106.3584,39.6788,1.1895,44.0,0.0,0.0,reference
+09066325,"Gore Creek Abv Red Sandstone Creek At Vail, CO",199.0,,3197.08,-106.284,39.6325,2.2989,27.0,0.0,0.0,reference
+09066510,"Gore Creek At Mouth Near Minturn, CO",263.3,,3145.8164,-106.3139,39.641,2.4205,31.0,0.0,0.0,reference
+09067000,"Beaver Creek At Avon, CO",38.23,,2816.1066,-106.5256,39.5654,1.5824,37.0,0.0,0.0,reference
+09067020,"Eagle R Blw Wastewater Treatment Plant At Avon, CO",1053.0,0.014,3185.0121,-106.3772,39.5227,3.0224,16.0,0.212,0.0013,between
+09067200,"Lake Creek Near Edwards, CO",126.6,0.028,3121.0125,-106.5859,39.5413,2.1024,33.0,0.0689,0.0221,between
+09070000,"Eagle River Below Gypsum, CO",2475.0,4.764,2900.2368,-106.5944,39.5724,3.3936,45.0,0.1691,0.1925,between
+09070500,"Colorado River Near Dotsero, CO",11360.0,17.21,2867.7477,-106.3823,39.871,4.0554,35.0,0.4594,0.1515,influenced
+09071295,"Grizzly Creek Nr Grizzly Lake Nr Glenwood Spgs, CO",15.09,,3048.5735,-107.3301,39.7229,1.1787,,,0.0,too few years
+09072550,"Roaring Fork River Abv Lost Man Cr Near Aspen, CO",23.54,,3584.4438,-106.5895,39.1152,1.3718,,,0.0,too few years
+09073005,"Lincoln Creek Below Grizzly Reservoir Nr Aspen, CO",39.19,,3580.3603,-106.6125,39.0433,1.5932,16.0,0.8416,0.0,influenced
+09073300,"Roaring Fork River Ab Difficult C Nr Aspen, CO",196.8,,3507.4452,-106.6479,39.1004,2.294,45.0,0.4726,0.0,influenced
+09073400,"Roaring Fork River Near Aspen, CO",277.2,,3423.212,-106.6823,39.1052,2.4428,45.0,0.3748,0.0,influenced
+09074500,"Hunter Creek At Aspen, CO",108.6,,3310.46,-106.7015,39.1911,2.0358,,,0.0,too few years
+09076000,"Maroon Creek Near Aspen, CO",108.5,,3351.9043,-106.9337,39.0795,2.0354,,,0.0,too few years
+09076300,"Roaring Fork River Blw Maroon Creek Nr Aspen, CO",748.9,0.329,3352.4778,-106.778,39.1094,2.8744,,,0.0439,too few years
+09078141,"North Cunningham Creek Conduit Bypass Nr, Norrie,Co",4.864,,3220.8603,-106.5271,39.328,0.687,,,0.0,too few years
+09078475,"Last Chance Creek Near Norrie, CO",28.62,,3216.8281,-106.6001,39.3816,1.4567,,,0.0,too few years
+09079450,"Lime Creek Near Thomasville, CO",90.4,,3086.4549,-106.6376,39.4143,1.9562,,,0.0,too few years
+09080400,"Fryingpan River Near Ruedi, CO",612.4,,3180.8488,-106.6388,39.3254,2.787,45.0,0.5331,0.0,influenced
+09081000,"Roaring Fork River Near Emma, CO",2224.0,2.569,3083.6023,-106.8081,39.2344,3.3471,27.0,0.3783,0.1155,influenced
+09081600,"Crystal River Abv Avalanche Crk, Near Redstone, CO",433.9,0.019,3096.7769,-107.1879,39.1062,2.6374,45.0,0.0,0.0044,reference
+09085000,"Roaring Fork River At Glenwood Springs, CO",3767.0,15.57,2932.7241,-106.9723,39.2628,3.576,45.0,0.3138,0.4133,influenced
+09085100,"Colorado River Below Glenwood Springs, CO",15570.0,32.81,2877.7227,-106.5488,39.7169,4.1923,42.0,0.4005,0.2107,influenced
+09085500,"Canyon Creek Near New Castle, CO",144.9,0.132,2833.1287,-107.4091,39.6616,2.1611,,,0.0911,too few years
+09087500,"Elk Creek At New Castle, CO",461.0,3.967,2641.0106,-107.5474,39.7126,2.6637,,,0.8605,too few years
+09090785,"Divide Creek Near Silt, CO",520.4,6.534,2453.1822,-107.549,39.3601,2.7163,,,1.2556,too few years
+09093500,"Parachute Creek At Parachute, CO",509.5,1.03,2379.6205,-108.094,39.5753,2.7071,,,0.2022,too few years
+09095500,"Colorado River Near Cameo, CO",20670.0,79.8,2729.4223,-106.8948,39.6691,4.3153,42.0,0.3879,0.3861,influenced
+09105000,"Plateau Creek Near Cameo, CO",1534.0,21.42,2506.7524,-107.902,39.1945,3.1858,38.0,0.4543,1.3963,influenced
+09106150,"Colo River Below Grand Valley Div Nr Palisade, CO",22650.0,102.1,2697.657,-106.9924,39.6278,4.3551,36.0,0.5345,0.4508,influenced
+09107000,"Taylor River At Taylor Park, CO",331.6,,3339.5935,-106.6277,38.9506,2.5206,38.0,0.0,0.0,reference
+09107500,"Texas Creek At Taylor Park, CO",104.8,,3389.5088,-106.416,38.8761,2.0204,,,0.0,too few years
+09108250,"Willow Creek Above Taylor Park Reservoir, CO",162.9,,3321.3853,-106.4748,38.7733,2.2119,,,0.0,too few years
+09109000,"Taylor River Below Taylor Park Reservoir, CO",658.3,,3329.2062,-106.5516,38.8851,2.8184,44.0,0.349,0.0,influenced
+09110000,"Taylor River At Almont, CO",1237.0,,3257.0628,-106.6165,38.8272,3.0924,45.0,0.2707,0.0,between
+09110990,"Elk Creek At Coal Creek Abv Crested Butte, CO",4.303,,3120.1206,-107.0716,38.8738,0.6338,,,0.0,too few years
+09111250,"Coal Creek Abv Mccormick Dtch At Crested Butte, CO",51.44,,3120.5973,-107.0483,38.8612,1.7113,,,0.0,too few years
+09112200,"East River Below Cement Creek Nr Crested Butte, CO",617.1,,3201.3803,-106.9354,38.9064,2.7904,32.0,0.1534,0.0,between
+09112500,"East River At Almont, CO",748.3,,3140.979,-106.924,38.8765,2.8741,44.0,0.2209,0.0,between
+09113500,"Ohio Creek Near Baldwin, CO",309.8,,3022.0002,-107.0699,38.7562,2.4911,,,0.0,too few years
+09113980,"Ohio Creek Above Mouth Nr Gunnison, CO",415.7,0.28,2909.4688,-107.0395,38.7323,2.6188,27.0,0.4596,0.0674,influenced
+09114500,"Gunnison River Near Gunnison, CO",2613.0,0.539,3122.0236,-106.7965,38.8089,3.4171,45.0,0.311,0.0206,influenced
+09114520,"Gunnison River At Gunnison Whitewater Park, CO",2614.0,0.539,3115.3374,-106.7965,38.8088,3.4173,,,0.0206,too few years
+09115500,"Tomichi Creek At Sargents, CO",384.8,,3132.7296,-106.3632,38.4459,2.5852,34.0,0.1383,0.0,between
+09118450,"Cochetopa Creek Below Rock Creek Near Parlin, CO",864.8,,3101.1967,-106.7834,38.1604,2.9369,45.0,0.3895,0.0,influenced
+09119000,"Tomichi Creek At Gunnison, CO",2579.0,,2974.4597,-106.6256,38.3932,3.4115,45.0,0.5012,0.0,influenced
+09123450,"Lake Fork Blw Lake San Cristobal Nr Lake City, CO",280.2,,3525.5186,-107.399,37.9186,2.4475,13.0,0.0,0.0,reference
+09124010,"Henson Creek At Lake City, CO",216.8,,3522.7497,-107.4489,38.0084,2.3361,,,0.0,too few years
+09124500,"Lake Fork At Gateview, CO",878.1,0.008,3334.6637,-107.3618,38.0345,2.9435,45.0,0.0074,0.0009,reference
+09126000,"Cimarron River Near Cimarron, CO",167.2,,3294.6577,-107.5204,38.1586,2.2232,37.0,0.2437,0.0,between
+09127000,"Cimarron River Blw Cimarron Creek At Cimarron, CO",591.8,0.902,2939.1947,-107.523,38.2779,2.7722,15.0,0.4735,0.1524,influenced
+09129600,"Smith Fork Near Lazear, CO",431.7,10.97,2466.3552,-107.5327,38.6744,2.6352,,,2.5411,too few years
+09132050,"Anthracite Creek Near Somerset, CO",246.9,,2922.6689,-107.1765,38.9256,2.3925,,,0.0,too few years
+09132095,"Anthracite Creek Above Mouth Near, Somerset",605.8,0.014,2839.3894,-107.2449,38.868,2.7823,,,0.0023,too few years
+09132500,"North Fork Gunnison River Near Somerset, CO",1344.0,0.772,2719.936,-107.3449,38.983,3.1284,45.0,0.1259,0.0574,between
+09132960,"Hubbard Creek At Highway 133 At Mouth Nr Bowie, CO",169.9,0.025,2656.4145,-107.5778,39.0278,2.2302,15.0,0.0,0.0147,reference
+09134100,"North Fork Gunnison River Below Paonia, CO",1923.0,3.721,2642.4764,-107.407,38.9702,3.284,,,0.1935,too few years
+09135920,"Leroux Creek Above Mouth Near Hotchkiss, CO",173.7,3.517,2585.7102,-107.7399,38.9536,2.2398,,,2.0248,too few years
+09136100,"North Fk Gunnison River Above Mouth Nr Lazear, CO",2512.0,49.43,2531.4547,-107.4746,38.941,3.4,17.0,0.3021,1.9678,influenced
+09143000,"Surface Creek Near Cedaredge, CO",71.28,,2632.7139,-107.8342,39.0374,1.853,18.0,0.0461,0.0,reference
+09143500,"Surface Creek At Cedaredge, CO",101.9,0.018,2634.5634,-107.8478,39.0226,2.0082,32.0,0.2717,0.0177,between
+09144250,"Gunnison River At Delta, CO",14600.0,110.8,2836.9458,-107.1638,38.573,4.1644,45.0,0.5552,0.7589,influenced
+09146020,"Uncompahgre River Near Ouray, CO",199.4,,3409.9465,-107.6796,37.9721,2.2997,25.0,0.0041,0.0,reference
+09146200,"Uncompahgre River Near Ridgway, CO",387.6,2.318,3045.6116,-107.6944,38.036,2.5884,45.0,0.0697,0.598,between
+09147000,"Dallas Creek Near Ridgway, CO",250.2,2.107,2802.0642,-107.8421,38.094,2.3983,45.0,0.3049,0.8421,influenced
+09147025,"Uncompahgre River Below Ridgway Reservoir, CO",686.2,4.757,2914.3396,-107.7518,38.0688,2.8365,38.0,0.3642,0.6932,influenced
+09147500,"Uncompahgre River At Colona, CO",1160.0,8.045,2805.642,-107.7252,38.1227,3.0645,45.0,0.3467,0.6935,influenced
+09149500,"Uncompahgre River At Delta, CO",2887.0,164.6,2393.9383,-107.8518,38.3143,3.4604,45.0,0.7784,5.7014,influenced
+09151500,"Escalante Creek Near Delta, CO",541.9,0.639,2339.0593,-108.4437,38.5844,2.7339,10.0,0.0067,0.1179,reference
+09152500,"Gunnison River Near Grand Junction, CO",20410.0,333.6,2676.2958,-107.4328,38.5568,4.3098,45.0,0.5007,1.6345,influenced
+09153300,"Reed Wash Near Loma, CO",73.94,29.51,1529.6196,-108.7864,39.2409,1.8689,,,39.9107,too few years
+09163492,"Salt Creek Near Mouth Near Mack, CO",1132.0,16.87,1885.4961,-108.8771,39.4349,3.0538,,,1.4903,too few years
+09163500,"Colorado River Near Colorado-Utah State, Line",46170.0,551.9,2626.142,-107.3046,39.1297,4.6644,45.0,0.47,1.1954,influenced
+09165000,"Dolores River Below Rico, CO",273.6,,3236.2368,-107.9815,37.7327,2.4371,43.0,0.0,0.0,reference
+09166500,"Dolores River At Dolores, CO",1303.0,0.578,2964.1181,-108.1515,37.6697,3.1149,45.0,0.0258,0.0444,reference
+09166950,"Lost Canyon Creek Near Dolores, CO",184.8,0.127,2551.4795,-108.2876,37.4847,2.2667,,,0.0687,too few years
+09168730,"Dolores River Near Slick Rock, CO",3714.0,4.178,2548.0358,-108.424,37.7325,3.5698,,,0.1125,too few years
+09169500,"Dolores River At Bedrock, CO",5255.0,7.593,2401.0868,-108.5948,37.8683,3.7206,41.0,0.6632,0.1445,influenced
+09171100,"Dolores River Near Bedrock, CO",5570.0,19.12,2373.6224,-108.6114,37.8948,3.7459,43.0,0.6641,0.3433,influenced
+09171240,"Lake Fork San Miguel Rv Abv Trout Lake Nr Ophir, CO",22.52,,3289.5194,-107.8533,37.8013,1.3526,13.0,0.0,0.0,reference
+09171310,"South Fork San Miguel River Near Ophir, CO",105.9,,3288.4303,-107.8599,37.8354,2.0249,14.0,0.0844,0.0,between
+09172500,"San Miguel River Near Placerville, CO",809.3,,3034.7576,-107.9458,37.9525,2.9081,44.0,0.0467,0.0,reference
+09174600,"San Miguel River At Brooks Bridge Near Nucla, CO",1925.0,0.528,2731.8402,-108.0921,38.0679,3.2844,31.0,0.2012,0.0274,between
+09177000,"San Miguel River At Uravan, CO",3888.0,35.15,2447.9169,-108.2911,38.1205,3.5897,43.0,0.1765,0.9041,between
+09179450,"Dolores River Near Gateway, CO",10750.0,54.69,2368.3928,-108.5261,38.0514,4.0314,10.0,0.5872,0.5087,influenced
+09180000,"Dolores River Near Cisco, UT",11860.0,57.11,2349.447,-108.5685,38.1148,4.0741,44.0,0.4711,0.4815,influenced
+09180500,"Colorado River Near Cisco, UT",62040.0,612.7,2517.503,-107.6739,38.9345,4.7927,44.0,0.4799,0.9876,influenced
+09182400,"Castle Creek Below Castle Valley Near Moab, UT",138.8,0.849,2142.2263,-109.3198,38.5946,2.1424,25.0,0.0,0.6117,reference dropped
+09184600,"Pack Creek At Pack Creek Road Bridge Near Moab, UT",78.25,0.001,2082.9134,-109.3057,38.4438,1.8935,,,0.0013,too few years
+09185100,"Mill Creek Blw Pack Creek Nr Mouth At Moab, UT",364.5,2.885,2091.2788,-109.3772,38.5001,2.5617,,,0.7915,too few years
+09185600,"Colorado River At Potash, UT",65810.0,620.4,2475.2898,-107.7756,38.9077,4.8183,10.0,0.5284,0.9427,influenced
+09188500,"Green River At Warren Bridge, Near Daniel, WY",1194.0,,2832.5926,-109.9564,43.2698,3.077,43.0,0.0246,0.0,reference
+09195000,"Lake Creek Below Willow Lake, Nr Cora, WY",82.69,,2571.028,-109.824,43.0668,1.9175,,,0.0,too few years
+09196500,"Pine Creek Above Fremont Lake, WY",196.3,,3165.4917,-109.6975,43.0881,2.2929,42.0,0.0,0.0,reference
+09201500,"Boulder Creek Above Boulder Lake, Near Boulder, WY",298.0,,3020.2402,-109.4707,42.8954,2.4742,,,0.0,too few years
+09205000,"New Fork River Near Big Piney, WY",3253.0,2.635,2562.9734,-109.6665,42.8407,3.5123,45.0,0.2149,0.081,between
+09209400,"Green River Near La Barge, WY",9909.0,6.538,2482.0329,-110.0221,42.776,3.996,45.0,0.219,0.066,between
+09210500,"Fontenelle C Nr Herschler Ranch, Nr Fontenelle, WY",397.6,,2478.4674,-110.5456,42.1836,2.5994,45.0,0.0,0.0,reference
+09211200,"Green River Below Fontenelle Reservoir, WY",10870.0,10.3,2463.6041,-110.0528,42.7205,4.0362,45.0,0.3943,0.0948,influenced
+09213500,"Big Sandy River Near Farson, WY",817.1,,2396.0832,-109.3984,42.5222,2.9123,,,0.0,too few years
+09216050,"Big Sandy River At Gasson Bridge, Near Eden, WY",4463.0,34.5,2210.1957,-109.3219,42.2605,3.6496,,,0.773,too few years
+09217000,"Green River Near Green River, WY",25210.0,47.36,2280.4075,-109.6145,42.2373,4.4016,45.0,0.4024,0.1879,influenced
+09217900,"Blacks Fork Near Robertson, WY",323.2,,3182.7177,-110.6,40.8492,2.5095,38.0,0.0,0.0,reference
+09218500,"Blacks Fork Near Millburne, WY",378.0,,3116.9943,-110.6009,40.8678,2.5775,11.0,0.2501,0.0,between
+09219200,"Blacks Fork Above Smiths Fork, Near Lyman, WY",837.9,9.902,2647.4379,-110.5158,41.0778,2.9232,,,1.1818,too few years
+09220000,"East Fork Smiths Fork Near Robertson, WY",143.3,,3039.8412,-110.4287,40.8901,2.1562,24.0,0.3304,0.0,influenced
+09222400,"Muddy Creek Near Hampton, WY",2488.0,1.042,2178.5605,-110.6277,41.4435,3.3959,,,0.0419,too few years
+09223000,"Hams Fork Below Pole Creek, Near Frontier, WY",332.7,,2579.7812,-110.7222,42.235,2.5221,45.0,0.0,0.0,reference
+09224700,"Blacks Fork Near Little America, WY",7710.0,18.81,2258.6673,-110.4388,41.4935,3.8871,,,0.244,too few years
+09229500,"Henrys Fork Near Manila, UT",1370.0,6.614,2585.7822,-110.0693,40.9845,3.1367,36.0,0.2319,0.4828,between
+09234500,"Green River Near Greendale, UT",39130.0,81.93,2270.7785,-109.8,41.9174,4.5925,44.0,0.488,0.2094,influenced
+09237450,"Yampa River Above Stagecoach Reservoir, CO",532.1,3.248,2748.4341,-106.9715,40.1326,2.726,24.0,0.4225,0.6104,influenced
+09237500,"Yampa River Below Stagecoach Reservoir, CO",600.3,3.249,2718.7492,-106.9574,40.1463,2.7784,,,0.5412,too few years
+09238900,"Fish Cr At Upper Sta Nr Steamboat Springs, CO",66.85,,2722.3681,-106.7103,40.4956,1.8251,44.0,0.0151,0.0,reference
+09239500,"Yampa River At Steamboat Springs, CO",1467.0,5.684,2682.8413,-106.8513,40.2524,3.1664,,,0.3875,too few years
+09240020,"Yampa River Below Soda Creek At Steamboat Spgs, CO",1545.0,5.689,2681.6601,-106.8474,40.2673,3.1889,,,0.3682,too few years
+09242500,"Elk River Near Milner, CO",1191.0,2.866,2647.7857,-106.8786,40.7076,3.0759,32.0,0.0556,0.2406,between
+09244490,"Yampa River Above Elkhead Creek Near Hayden, CO",4061.0,20.55,2521.7536,-106.9487,40.4435,3.6086,22.0,0.114,0.506,between
+09246200,"Elkhead Creek Above Long Gulch, Near Hayden, CO",440.9,0.538,2424.2044,-107.2046,40.686,2.6443,20.0,0.0147,0.122,reference
+09246500,"Elkhead Creek Near Craig, CO",571.9,1.031,2331.76,-107.2404,40.6629,2.7573,,,0.1803,too few years
+09247600,"Yampa River Below Craig, CO",5512.0,32.1,2442.3299,-107.0664,40.498,3.7413,30.0,0.1322,0.5824,between
+09251000,"Yampa River Near Maybell, CO",8759.0,43.6,2369.6154,-107.2865,40.4459,3.9425,44.0,0.1318,0.4978,between
+09253000,"Little Snake River Near Slater, CO",651.9,0.01,2607.4321,-107.0008,40.9636,2.8142,42.0,0.0,0.0015,reference
+09255000,"Slater Fork Near Slater, CO",392.0,0.26,2548.185,-107.2915,40.8581,2.5933,43.0,0.0272,0.0663,reference
+09255200,"Little Snake River Ab Savery Cr, Nr Savery, WY",1584.0,2.874,2521.9103,-107.1447,40.9594,3.1998,,,0.1814,too few years
+09257000,"Little Snake River Near Dixon, WY",2771.0,8.161,2437.6621,-107.2295,41.0489,3.4426,,,0.2945,too few years
+09258050,"Muddy Creek Above Olson Draw, Near Dad, WY",325.8,,2320.2609,-107.4384,41.4682,2.513,,,0.0,too few years
+09258980,"Muddy Creek Below Young Draw, Near Baggs, WY",2592.0,0.186,2124.201,-107.751,41.3773,3.4136,22.0,0.0,0.0072,reference
+09259700,"Little Snake River Bl Dry Gulch, Nr Baggs, WY",7787.0,26.53,2215.9615,-107.6258,41.1734,3.8914,,,0.3407,too few years
+09260000,"Little Snake River Near Lily, CO",10460.0,31.01,2156.5784,-107.7788,41.0806,4.0195,33.0,0.1213,0.2965,between
+09260050,"Yampa River At Deerlodge Park, CO",20550.0,84.14,2235.294,-107.5953,40.7731,4.3128,41.0,0.1404,0.4094,between
+09261000,"Green River Near Jensen, UT",66040.0,169.2,2246.8681,-109.0184,41.4587,4.8198,44.0,0.3461,0.2562,influenced
+09261700,"Big Brush Crk Abv Red Fleet Res, Nr Vernal, UT",204.9,0.024,2489.7274,-109.5612,40.6822,2.3115,,,0.0117,too few years
+09266500,"Ashley Creek Near Vernal, UT",261.2,,2840.1512,-109.7109,40.7082,2.417,45.0,0.0,0.0,reference
+09272400,"Green River At Ouray, Utah",69400.0,273.9,2234.1272,-109.0419,41.4098,4.8414,16.0,0.3836,0.3947,influenced
+09277500,"Duchesne River Near Tabiona, UT",921.9,10.88,2655.683,-110.8375,40.4769,2.9647,45.0,0.358,1.1802,influenced
+09279000,"Rock Creek Near Mountain Home, UT",378.6,,3082.6524,-110.7043,40.6187,2.5782,43.0,0.5839,0.0,influenced
+09285900,"Strawberry River At Pinnacles Near Fruitland, UT",964.9,,2499.7274,-111.0749,40.1532,2.9845,,,0.0,too few years
+09288000,"Currant Creek Near Fruitland, UT",363.9,0.117,2528.4026,-111.0288,40.2965,2.561,40.0,0.8079,0.0322,influenced
+09288180,"Strawberry River Near Duchesne, UT",2378.0,4.709,2428.9261,-110.9439,40.1593,3.3762,44.0,0.758,0.198,influenced
+09289500,"Lake Fork River Ab Moon Lake, Nr Mountain Home, UT",203.6,,3264.314,-110.5644,40.6904,2.3088,45.0,0.0,0.0,reference
+09291000,"Lake Fork River Bl Moon Lake Nr Mountain Home, UT",291.5,,3199.2513,-110.5525,40.6614,2.4646,18.0,0.4047,0.0,influenced
+09292000,"Yellowstone R @ Bridge Cmpgrnd Nr Altonah, UT",289.2,,3263.8015,-110.3982,40.6789,2.4612,29.0,0.0,0.0,reference
+09292500,"Yellowstone River Near Altonah, UT",334.9,,3155.5614,-110.396,40.6635,2.5249,45.0,0.0,0.0,reference
+09294500,"Lake Fork River Near Myton, UT",1284.0,33.74,2697.9665,-110.412,40.5176,3.1086,,,2.6277,too few years
+09295000,"Duchesne River At Myton, UT",6874.0,83.43,2454.2843,-110.687,40.2905,3.8372,44.0,0.7619,1.2137,influenced
+09295100,"Duchesne Riv Abv Uinta Riv, Nr Randlett, UT",7012.0,97.38,2439.5082,-110.6732,40.2884,3.8458,28.0,0.8129,1.3888,influenced
+09299500,"Whiterocks River Near Whiterocks, UT",285.6,,3059.93,-110.0085,40.7234,2.4558,45.0,0.0044,0.0,reference
+09301500,"Uinta River At Randlett, UT",2727.0,169.4,2320.0279,-110.0514,40.5114,3.4357,,,6.212,too few years
+09302000,"Duchesne River Near Randlett, UT",9831.0,269.6,2396.7253,-110.4928,40.3501,3.9926,23.0,0.7789,2.7423,influenced
+09303000,"North Fork White River At Buford, CO",672.2,0.077,2912.402,-107.3897,40.0224,2.8275,19.0,0.0229,0.0115,reference
+09303400,"South Fork White River Near Budges Resort, CO",345.4,0.002,3123.8356,-107.3627,39.8543,2.5383,13.0,0.0,0.0006,reference
+09304000,"South Fork White River At Buford, CO",468.5,0.179,3009.3647,-107.4113,39.8711,2.6707,15.0,0.0493,0.0382,reference
+09304115,"White River Below North Elk Creek Near Buford, CO",1385.0,0.331,2888.1118,-107.4398,39.9586,3.1414,,,0.0239,too few years
+09304200,"White River Above Coal Creek Near Meeker, CO",1690.0,1.781,2816.6473,-107.5011,39.9455,3.2279,45.0,0.162,0.1054,between
+09304500,"White River Near Meeker, CO",1969.0,11.48,2739.5308,-107.5363,39.9613,3.2942,45.0,0.1722,0.583,between
+09304800,"White River Below Meeker, CO",2712.0,33.48,2576.3965,-107.6532,39.9832,3.4333,45.0,0.2077,1.2345,between
+09306200,"Piceance Creek Bl Ryan Gulch, Nr Rio Blanco, CO",1309.0,2.878,2263.4701,-108.2175,39.7734,3.1169,43.0,0.1676,0.2199,between
+09306222,"Piceance Creek At White River, CO",1688.0,3.459,2225.7535,-108.2087,39.814,3.2274,44.0,0.2013,0.2049,between
+09306242,"Corral Gulch Near Rangely, CO",81.73,,2184.2781,-108.5522,39.8932,1.9124,45.0,0.0,0.0,reference
+09306255,"Yellow Creek Near White River, CO",678.9,0.033,2094.7056,-108.4572,39.9899,2.8318,38.0,0.0,0.0049,reference
+09306290,"White River Below Boise Creek, Near Rangely, CO",6566.0,41.33,2296.7151,-108.0427,39.9997,3.8173,44.0,0.2137,0.6295,between
+09306500,"White River Near Watson, Utah",10100.0,44.71,2180.2202,-108.3241,39.9813,4.0043,41.0,0.2314,0.4427,between
+09310500,"Fish Creek Above Reservoir, Near Scofield, UT",163.0,,2633.8776,-111.2897,39.7502,2.2122,44.0,0.063,0.0,between
+09310700,"Mud Crk Bl Winter Quarters Cyn @ Scofield, UT",89.24,,2679.0583,-111.1775,39.6729,1.9506,40.0,0.0,0.0,reference
+09311500,"Price River Near Scofield, Utah",405.9,,2625.6727,-111.2181,39.7479,2.6084,,,0.0,too few years
+09312600,"White R Bl Tabbyune Crk Nr Soldier Summit, UT",195.6,,2516.4235,-111.0447,39.9511,2.2914,36.0,0.0,0.0,reference
+09313520,"Price River Below Golf Course Near Helper, UT",1372.0,0.936,2463.9286,-111.0211,39.7919,3.1374,,,0.0682,too few years
+09314250,"Price River Bl Miller Creek Nr Wellington, UT",2475.0,20.02,2282.0388,-110.9351,39.7082,3.3936,,,0.8089,too few years
+09314500,"Price River At Woodside, UT",4547.0,43.72,2083.8358,-110.7709,39.5753,3.6577,28.0,0.5153,0.9615,influenced
+09315000,"Green River At Green River, UT",105300.0,685.7,2204.7104,-109.2679,40.9077,5.0224,42.0,0.3923,0.6512,influenced
+09317997,"Huntington Creek Near Huntington, UT",459.8,,2762.8924,-111.1942,39.5247,2.6626,,,0.0,too few years
+09326500,"Ferron Creek (Upper Station) Near Ferron, UT",353.5,,2688.9886,-111.358,39.1692,2.5484,45.0,0.0,0.0,reference
+09328000,"San Rafael River Near Castle Dale, Utah",2434.0,50.05,2392.3964,-111.1701,39.2963,3.3863,,,2.0563,too few years
+09328500,"San Rafael River Near Green River, UT",4263.0,54.57,2123.4211,-110.992,39.1743,3.6297,,,1.2801,too few years
+09328910,"San Rafael River At Mouth Near Green River, UT",6237.0,54.73,1955.5271,-110.8154,39.0209,3.795,,,0.8775,too few years
+09328920,"Green River At Mineral Bottom Nr Cynlnds Ntl, Park",114900.0,747.3,2171.8461,-109.3776,40.7457,5.0603,11.0,0.4585,0.6504,influenced
+09328960,"Colorado River At Gypsum Canyon Near Hite, UT",184300.0,1369.0,2272.3994,-108.8044,40.0416,5.2655,,,0.7428,too few years
+09329050,"Seven Mile Creek Near Fish Lake, UT",63.05,,2881.0959,-111.679,38.6593,1.7997,35.0,0.0,0.0,reference
+09330000,"Fremont River Near Bicknell, UT",1926.0,36.09,2689.8936,-111.6686,38.3665,3.2847,,,1.8738,too few years
+09330500,"Muddy Creek Near Emery, UT",270.0,,2711.1243,-111.3838,39.0439,2.4314,45.0,0.0,0.0,reference
+09332100,"Muddy Creek Bl I-70 Nr Emery, Utah",1081.0,9.266,2355.006,-111.3592,38.9006,3.0338,,,0.8572,too few years
+09333500,"Dirty Devil R Ab Poison Sp Wsh Nr Hanksville, UT",10770.0,53.68,2029.6673,-111.1199,38.4427,4.0322,,,0.4984,too few years
+09337000,"Pine Creek Near Escalante, UT",171.8,,2669.5505,-111.6578,37.9949,2.235,43.0,0.0,0.0,reference
+09337500,"Escalante River Near Escalante, UT",823.5,2.375,2468.6267,-111.7396,37.8468,2.9157,,,0.2884,too few years
+09342500,"San Juan River At Pagosa Springs, CO",728.3,0.19,2965.8985,-106.8922,37.4134,2.8623,44.0,0.0463,0.0261,reference
+09346400,"San Juan River Near Carracas, CO",3240.0,0.618,2566.1449,-106.9249,37.1473,3.5105,44.0,0.2131,0.0191,between
+09349800,"Piedra River Near Arboles, CO",1691.0,0.483,2645.0748,-107.252,37.3628,3.2281,44.0,0.0409,0.0286,reference
+09352800,"Los Pinos R Abv Vallecito Res Nr Bayfield, CO",335.6,0.003,3252.9173,-107.4124,37.5537,2.5258,,,0.0009,too few years
+09352900,"Vallecito Creek Near Bayfield, CO",188.3,,3429.4389,-107.5319,37.5998,2.2749,44.0,0.0,0.0,reference
+09353800,"Los Pinos River Near Ignacio, CO",878.9,2.012,3032.1622,-107.507,37.4893,2.9439,27.0,0.8044,0.2289,influenced
+09354500,"Los Pinos River At La Boca, CO",1355.0,12.01,2745.7486,-107.5368,37.3845,3.1319,45.0,0.6526,0.8863,influenced
+09355500,"San Juan River Near Archuleta, NM",8368.0,27.05,2492.6167,-107.1967,37.1612,3.9226,42.0,0.6081,0.3233,influenced
+09357000,"San Juan River At Bloomfield, NM",13900.0,34.66,2320.2412,-107.3,36.8916,4.143,,,0.2494,too few years
+09357700,"San Juan R At Bolack Ranch Brdg Nr Farmington, NM",15040.0,110.0,2285.8843,-107.3561,36.8648,4.1772,,,0.7314,too few years
+09358000,"Animas River At Silverton, CO",182.4,,3574.1599,-107.582,37.8536,2.261,34.0,0.0034,0.0,reference
+09358550,"Cement Creek At Silverton, CO",52.13,,3571.7563,-107.663,37.8709,1.7171,33.0,0.0,0.0,reference
+09359010,"Mineral Creek At Silverton, CO",135.7,,3492.3989,-107.7511,37.8211,2.1326,34.0,0.0,0.0,reference
+09359020,"Animas River Below Silverton, CO",378.9,,3542.5108,-107.6556,37.8432,2.5785,34.0,0.0014,0.0,reference
+09359500,"Animas River At Tall Timber Resort Above, Tacoma,Co",879.5,,3433.4517,-107.6862,37.7555,2.9442,17.0,0.0016,0.0,reference
+09361000,"Hermosa Creek Near Hermosa, CO",435.9,,2927.7022,-107.9244,37.5541,2.6394,,,0.0,too few years
+09361500,"Animas River At Durango, CO",1814.0,1.823,3124.2811,-107.7809,37.623,3.2586,45.0,0.0867,0.1005,between
+09362520,"Animas River Blw Durango Pump Plant Nr Durango, CO",2005.0,2.119,3056.295,-107.7984,37.5927,3.3021,18.0,0.1312,0.1057,between
+09363500,"Animas River Near Cedar Hill, NM",2853.0,26.59,2849.2712,-107.7947,37.4942,3.4553,44.0,0.1866,0.932,between
+09364010,"Animas River Below Aztec, NM",3369.0,32.23,2704.704,-107.8134,37.4081,3.5275,21.0,0.2924,0.9567,between
+09364200,"Animas River At Penny Lane Near Flora Vista, NM",3478.0,34.16,2674.7916,-107.8215,37.3897,3.5413,,,0.9822,too few years
+09364500,"Animas River At Farmington, NM",3543.0,34.73,2659.5575,-107.8274,37.3782,3.5494,41.0,0.2711,0.9802,between
+09365000,"San Juan River At Farmington, NM",18720.0,146.1,2354.9851,-107.4505,36.9619,4.2723,39.0,0.4982,0.7804,influenced
+09367000,"La Plata River At La Plata, NM",854.8,9.817,2292.0942,-108.158,37.1943,2.9319,,,1.1485,too few years
+09367500,"La Plata River Near Farmington, NM",1503.0,12.5,2126.2332,-108.1581,37.0977,3.177,,,0.8317,too few years
+09367680,"Chaco Wash At Chaco Canyon National Monument, NM",1496.0,,2048.6613,-107.6599,35.9582,3.1749,,,0.0,too few years
+09368000,"San Juan River At Shiprock, NM",33150.0,314.6,2169.2738,-107.8207,36.6559,4.5205,43.0,0.5386,0.949,influenced
+09371000,"Mancos River Near Towaoc, CO",1361.0,6.78,2200.6822,-108.4032,37.2254,3.1339,13.0,0.3262,0.4982,influenced
+09371010,"San Juan River At Four Corners, CO",37620.0,331.3,2136.5629,-107.9299,36.6915,4.5754,41.0,0.5234,0.8806,influenced
+09371492,"Mud Creek At State Highway 32, Near Cortez, CO",77.35,8.048,1945.1494,-108.6601,37.2835,1.8885,37.0,0.0,10.4047,reference dropped
+09371520,"Mcelmo Creek Above Trail Canyon Near Cortez, CO",605.6,48.5,2005.1916,-108.5714,37.3698,2.7822,,,8.0086,too few years
+09372000,"Mcelmo Creek Near Colorado-Utah State, Line",895.2,51.65,1965.2839,-108.6515,37.3594,2.9519,,,5.7697,too few years
+09378170,"South Creek Above Reservoir Near Monticello, UT",21.57,,2260.6901,-109.4219,37.8362,1.3339,20.0,0.0,0.0,reference
+09378630,"Recapture Creek Near Blanding, UT",10.31,,2329.5283,-109.4663,37.7873,1.0133,,,0.0,too few years
+09379025,"Chinle Creek At Chinle, AZ",1687.0,0.107,2304.463,-109.1664,36.1419,3.2271,,,0.0063,too few years
+09379200,"Chinle Creek Near Mexican Water, AZ",9455.0,0.107,1907.1335,-109.6264,36.3597,3.9757,,,0.0011,too few years
+09379500,"San Juan River Near Bluff, UT",59600.0,579.8,2023.0144,-108.4925,36.7778,4.7752,44.0,0.5708,0.9728,influenced
+09380000,"Colorado River At Lees Ferry, AZ",280100.0,2016.0,2159.6386,-109.0185,39.0487,5.4473,39.0,0.5619,0.7197,influenced
+383103106594200,"Gunnison River At Cnty Rd 32 Below Gunnison, CO",5327.0,0.609,3035.4543,-106.7162,38.5986,3.7265,,,0.0114,too few years
+385106106571000,"Slate R Ab Baxter Gl @Hwy 135 Nr Crested Butte, CO",186.9,,3124.0275,-107.0386,38.9069,2.2716,19.0,0.0085,0.0,reference
+391953108130201,"Roan Creek At De Beque, CO",1315.0,5.277,2229.2893,-108.4235,39.5017,3.1189,,,0.4013,too few years
+394220106431500,"Eagle River Below Milk Creek Near Wolcott, CO",1569.0,0.278,3036.0672,-106.4635,39.5701,3.1956,16.0,0.1902,0.0177,between
+401530105475401,"North Inlet Blw Summerland Park At, Rmnp",73.01,,3201.0841,-105.7283,40.2761,1.8634,,,0.0,too few years
